@@ -6,6 +6,7 @@ import EditarIngresoVenta from '../components/ventas/EditarIngresoVenta';
 import ModalGastoDebito from '../components/ModalGastoDebito';
 import ModalGastoCredito from '../components/ModalGastoCredito';
 import ModalTarjetas from '../components/ModalTarjetas';
+import { CARD_GRID_CLASS } from '../components/OrdenTarjetas';
 import ModalCuotasYGastos from '../components/ModalCuotasYGastos';
 import ModalEditarGasto from '../components/ModalEditarGasto';
 import ModalCobroVenta from '../components/ModalCobroVenta';
@@ -13,6 +14,7 @@ import ModalEditarVentaIngreso from '../components/ModalEditarVentaIngreso';
 import PanelVentaCuotas from '../components/ventas/PanelVentaCuotas';
 import DExtraPanel from '../components/DExtraPanel';
 import ModalEditarEfectivo from '../components/ModalEditarEfectivo';
+import PrestamosPanel from '../components/PrestamosPanel';
 import ModalAnalisisGastosMes from '../components/ModalAnalisisGastosMes';
 import ModalCiclosTarjeta from '../components/ModalCiclosTarjeta';
 import ModalImportarOperacionBancaria from '../components/ModalImportarOperacionBancaria';
@@ -23,6 +25,7 @@ import { notifySalesChanged } from '../utils/salesSync';
 import { hideMonthlyExpense } from '../utils/monthlyExpenses';
 import { getPending500 } from '../utils/pending500';
 import { buildExtraDebts } from '../utils/extraDebts';
+import { setStoredValue } from '../utils/storageEvents';
 
 const ModalGastoCreditoMasivo = lazy(() => import('../components/ModalGastoCreditoMasivo'));
 
@@ -220,6 +223,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
   const [returnSaleId, setReturnSaleId] = useState(null);
   const [cardsSummary, setCardsSummary] = useState([]);
   const [wallet, setWallet] = useState({ efectivoPen: 0, efectivoUsd: 0 });
+  const [loans, setLoans] = useState(null);
   const [expenseConcepts, setExpenseConcepts] = useState([]);
   const [conceptCategories, setConceptCategories] = useState({});
   const [loading, setLoading] = useState(true);
@@ -232,6 +236,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
   const [showCreBulk, setShowCreBulk] = useState(false);
   const [showDebBulk, setShowDebBulk] = useState(false);
   const [showTar, setShowTar] = useState(false);
+  const [savedCardOrder, setSavedCardOrder] = useState(null);
   const [showCG, setShowCG] = useState(false);
   const [showAnalisisMes, setShowAnalisisMes] = useState(false);
   const [showCiclosTarjeta, setShowCiclosTarjeta] = useState(false);
@@ -286,6 +291,33 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
   }, [localStorage.getItem('user')]);
   const isAdmin = user?.role === 'admin';
   const targetUserId = externalUserId ?? user?.id;
+  const cardOrderKey = `gastos:tarjetas-orden:${targetUserId ?? 'self'}`;
+  const cardOrder = useMemo(() => {
+    if (savedCardOrder?.key === cardOrderKey) return savedCardOrder.ids;
+    try {
+      const stored = JSON.parse(localStorage.getItem(cardOrderKey));
+      return Array.isArray(stored) ? stored : [];
+    } catch {
+      return [];
+    }
+  }, [cardOrderKey, savedCardOrder]);
+  const orderedCards = useMemo(() => {
+    const positions = new Map(cardOrder.map((id, index) => [id, index]));
+    return [...cardsSummary].sort((a, b) =>
+      (positions.get(String(a.id)) ?? cardOrder.length) - (positions.get(String(b.id)) ?? cardOrder.length),
+    );
+  }, [cardsSummary, cardOrder]);
+
+  const moveCard = (id, targetId) => {
+    const ids = orderedCards.map((card) => String(card.id));
+    const from = ids.indexOf(id);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0 || from === to) return;
+    // Intercambia las dos tarjetas; las demás no se mueven.
+    [ids[from], ids[to]] = [ids[to], ids[from]];
+    setSavedCardOrder({ key: cardOrderKey, ids });
+    try { setStoredValue(cardOrderKey, JSON.stringify(ids)); } catch { /* Conserva el orden durante la sesión. */ }
+  };
   const selectedUser = useMemo(() => {
     if (String(targetUserId || '') === String(user?.id || '')) return user;
     try {
@@ -449,6 +481,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
         if (includeGastos && Array.isArray(cached.rows)) setRows(sortRows(cached.rows));
         if (Array.isArray(cached.cardsSummary)) setCardsSummary(cached.cardsSummary);
         if (cached.wallet) setWallet(cached.wallet);
+        if (Array.isArray(cached.loans)) setLoans(cached.loans);
         if (Array.isArray(cached.expenseConcepts)) setExpenseConcepts(cached.expenseConcepts);
         if (cached.conceptCategories) setConceptCategories(cached.conceptCategories);
         setIsInitialLoadDone(true);
@@ -484,10 +517,13 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
         efectivoUsd: Number(wData?.efectivoUsd || 0),
       };
       setWallet(nextWallet);
+      const nextLoans = Array.isArray(wData?.loans) ? wData.loans : [];
+      setLoans(nextLoans);
       writeCache({
         rows: nextRows,
         cardsSummary: Array.isArray(cData) ? cData : [],
         wallet: nextWallet,
+        loans: nextLoans,
         expenseConcepts: nextExpenseConcepts,
         conceptCategories: nextConceptCategories,
       });
@@ -509,6 +545,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
     if (n === 'cashback') return 'Devo/Cash';
     if (n === 'bolsa') return 'Bolsa';
     if (n === 'itf') return 'ITF';
+    if (n === 'cuota_prestamo') return 'Cuota de préstamo';
     if (n === 'inversion') return metodoPago === 'debito' ? 'Bolsa' : 'Inversion';
     return String(c || '').replace(/_/g,' ');
   };
@@ -526,6 +563,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
 
   useEffect(() => {
     const cached = readCache();
+    setLoans(Array.isArray(cached?.loans) ? cached.loans : null);
     if (cached) {
       if (Array.isArray(cached.rows)) setRows(sortRows(cached.rows));
       if (Array.isArray(cached.cardsSummary)) setCardsSummary(cached.cardsSummary);
@@ -939,8 +977,8 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
             {cardsSummary.length === 0 ? (
               <div className="text-sm text-gray-600">Aun no has agregado tarjetas.</div>
             ) : (
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {cardsSummary.map((c) => (
+              <div className={CARD_GRID_CLASS}>
+                {orderedCards.map((c) => (
                   <div key={c.id} className="rounded-xl ring-1 ring-gray-200 bg-white p-4 hover:shadow-sm transition">
                     <div className="text-sm text-gray-600">{CARD_LABEL[c.tipo] || c.tipo}</div>
                     <div className="mt-1 text-xs text-gray-500">Linea: S/ {Number(c.creditLine).toFixed(2)}</div>
@@ -954,6 +992,8 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
           </div>
         </div>
       </div>
+
+      {token && targetUserId && <PrestamosPanel key={targetUserId} userId={targetUserId} isAdmin={isAdmin} loans={loans} />}
 
       {/* Debito y Credito */}
       <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1 lg:hidden" role="tablist" aria-label="Tipo de gasto">
@@ -1088,7 +1128,8 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                             </button>
                           </div> : advanceMatch ? (
                             <EditarIngresoVenta ingreso={g} onAdvance={setEditingAdvance} onSale={setEditingSaleId} />
-                          ) : g.itfIngresoId || g.salePaymentType ? <span className="text-xs text-gray-500">Automático</span> : (
+                          ) : g.concepto === 'cuota_prestamo' && g.scheduledChargeId ? <span className="text-xs text-gray-500">Préstamo</span>
+                            : g.itfIngresoId || g.salePaymentType ? <span className="text-xs text-gray-500">Automático</span> : (
                           <div className="flex items-center gap-2">
                             <button type="button" title="Editar" onClick={() => openEdit(g)} className="inline-flex items-center justify-center w-7 h-7 rounded border border-gray-300 text-gray-600 hover:bg-gray-100">
                               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4"><path d="M16.862 3.487a1.5 1.5 0 0 1 2.121 2.121l-10.02 10.02a4.5 4.5 0 0 1-1.757 1.07l-3.042.912a.75.75 0 0 1-.928-.928l.912-3.042a4.5 4.5 0 0 1 1.07-1.757l10.02-10.02Zm-2.12-.001L5.62 12.608a6 6 0 0 0-1.427 2.243l-.912 3.042a2.25 2.25 0 0 0 2.784 2.784l3.042-.912a6 6 0 0 0 2.243-1.427l9.121-9.121-6.433-6.433Z" /></svg>
@@ -1307,6 +1348,8 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
       {showTar && (
         <ModalTarjetas
           userId={targetUserId}
+          orderedCards={orderedCards.map((card) => ({ id: String(card.id), name: CARD_LABEL[card.tipo] || card.tipo }))}
+          onMoveCard={moveCard}
           onClose={() => setShowTar(false)}
           onSaved={() => {
             setShowTar(false);

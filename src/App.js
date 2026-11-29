@@ -24,6 +24,7 @@ import {
   FiHash,
   FiHome,
   FiMenu,
+  FiMessageSquare,
   FiPieChart,
   FiRefreshCw,
   FiSearch,
@@ -37,6 +38,7 @@ const loadInventarioPage = () => import('./pages/Inventario');
 const Productos = lazy(loadProductosPage);
 const Inventario = lazy(loadInventarioPage);
 const Servicios = lazy(() => import('./pages/Servicios'));
+const TextVerified = lazy(() => import('./pages/TextVerified'));
 const Calculadora = lazy(() => import('./pages/Calculadora'));
 const Ganancias = lazy(() => import('./pages/Ganancias'));
 const Analisis = lazy(() => import('./pages/Analisis'));
@@ -420,6 +422,7 @@ const SIDEBAR_NAV = [
   { id: 'gastos', label: 'Gastos', icon: FiPieChart },
   { id: 'ebay', label: 'Ebay', icon: FiBriefcase },
   { id: 'servicios', label: 'Servicios', icon: FiSettings },
+  { id: 'textverified', label: 'SMS de TextVerified', icon: FiMessageSquare },
 ];
 
 const SIDEBAR_SECONDARY_NAV = [
@@ -440,6 +443,12 @@ const readVistaFromUrl = () => {
 };
 
 function AuthenticatedApp() {
+  let isAdmin = false;
+  try {
+    isAdmin = JSON.parse(localStorage.getItem('user') || 'null')?.role === 'admin';
+  } catch {
+    // Una sesión sin usuario válido no muestra herramientas de administración.
+  }
   const menuButtonRef = useRef(null);
   const sidebarRef = useRef(null);
   const [vista, setVista] = useState(readVistaFromUrl);
@@ -1287,6 +1296,8 @@ function AuthenticatedApp() {
         return <Inventario setVista={navigateTo} />;
       case 'servicios':
         return <Servicios setVista={navigateTo} />;
+      case 'textverified':
+        return isAdmin && vista === id ? <TextVerified /> : null;
       case 'calculadora':
         return <Calculadora setVista={navigateTo} />;
       case 'ebay':
@@ -1497,7 +1508,7 @@ function AuthenticatedApp() {
           <nav aria-label="Navegación principal" className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
             <div className="flex flex-col gap-1 pb-4">
               {renderNavItem(SIDEBAR_NAV.find(item => item.id === 'home'))}
-              {[['Operaciones', ['productos', 'inventario', 'ventasPedido']], ['Finanzas', ['ganancias', 'gastos', 'analisis', 'proyeccion']], ['Administración', ['servicios']]].map(([group, ids]) => (
+              {[['Operaciones', ['productos', 'inventario', 'ventasPedido']], ['Finanzas', ['ganancias', 'gastos', 'analisis', 'proyeccion']], ['Administración', isAdmin ? ['servicios', 'textverified'] : ['servicios']]].map(([group, ids]) => (
                 <div key={group}>
                   <div className="ux-nav-label">{group}</div>
                   <div className="space-y-1">{ids.map(id => renderNavItem(SIDEBAR_NAV.find(item => item.id === id)))}</div>

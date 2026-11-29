@@ -143,7 +143,7 @@ export default function GastosIndex({ setVista }) {
       </div>
 
       {/* Panel siempre visible para el usuario seleccionado */}
-      <GastosPanel userId={selectedUserId ?? user.id} setVista={setVista} />
+      <GastosPanel key={selectedUserId ?? user.id} userId={selectedUserId ?? user.id} setVista={setVista} />
 
       {/* Modal de usuarios (solo admin) */}
       {showUsersModal && isAdmin && (
