@@ -222,3 +222,63 @@ Monto transferido al cambio:\t**S/ 1774.24**`;
     },
   });
 });
+
+const bbvaOwnCardReceipt = `Hola
+Has realizado con éxito la operación:
+
+Pagar tarjetas propias
+
+Importe transferido
+
+S/ 60.96
+
+Comisión	S/ 0.00
+ITF	S/ 0.00
+Importe cargado	S/ 60.96
+Importe abonado	S/ 60.96
+
+
+DETALLES DE LA OPERACIÓN
+Titular de la cuenta
+
+Titular de prueba
+
+Tipo de operación
+
+Pagar tarjetas propias
+
+Número de operación
+
+000000321
+
+Fecha y hora de la operación
+
+17 noviembre, 2026 00:50
+
+Cuenta de origen
+
+• 4321
+
+Número de tarjeta
+
+• 1234
+
+Recuerda que, por ningún medio de comunicación ni por ningún motivo, te pediremos tus datos confidenciales, tales como clave de cajero, clave de Token digital o contraseña de la Banca por Internet y App BBVA.
+El equipo BBVA`;
+
+test('reconoce el pago a tarjeta BBVA con salida desde BCP', () => {
+  expect(parseBankOperation(bbvaOwnCardReceipt)).toEqual({
+    ok: true,
+    operation: {
+      kind: 'card_payment', amount: 60.96, currency: 'PEN', chargedAmount: 60.96, chargedCurrency: 'PEN',
+      exchangeRate: null, date: '2026-11-17', cardType: 'bbva', productName: 'BBVA', cardLast4: '1234',
+      receiptBank: 'bbva', sourceBank: 'bcp', sourceLast4: '', operationNumber: '000000321',
+    },
+  });
+});
+
+test('separa constancias consecutivas de Interbank y BBVA', () => {
+  const result = parseBankOperations(`${interbankReceipt('0524863', '96.50', 'US$', 'Dólares')}\n\n${bbvaOwnCardReceipt}`);
+  expect(result.errors).toEqual([]);
+  expect(result.operations.map((op) => [op.cardType, op.sourceBank])).toEqual([['interbank', 'interbank'], ['bbva', 'bcp']]);
+});

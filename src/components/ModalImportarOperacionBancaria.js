@@ -8,8 +8,10 @@ const CARD_LABEL = { interbank: 'Interbank', bcp_amex: 'BCP Amex', bcp_visa: 'BC
 const cardLabelForOwner = (type, ownerName) => type === 'bcp_visa'
   ? (String(ownerName || '').toLowerCase().includes('renato') ? 'BCP Visa (Visa Light)' : 'BCP Visa (Sapphire)')
   : (CARD_LABEL[type] || type);
+const receiptBank = (op) => op.receiptBank || op.sourceBank;
+const importNote = (op) => `__BANK_IMPORT__:${receiptBank(op).toUpperCase()}${op.operationNumber ? `:${op.operationNumber}` : ''}`;
 const operationKey = (op, index) => op.operationNumber
-  ? `${op.sourceBank}:${op.operationNumber}`
+  ? `${receiptBank(op)}:${op.operationNumber}`
   : `${op.date}:${op.cardType}:${op.chargedCurrency}:${op.chargedAmount}:${index}`;
 
 export default function ModalImportarOperacionBancaria({ userId, ownerName, cards = [], rows = [], onClose, onSaved }) {
@@ -20,10 +22,19 @@ export default function ModalImportarOperacionBancaria({ userId, ownerName, card
   const [saving, setSaving] = useState(false);
   const availableCards = useMemo(() => (Array.isArray(cards) ? cards : []).map((card) => String(card.tipo || '')).filter(Boolean), [cards]);
 
-  const findDuplicate = (op) => op?.operationNumber ? rows.find((row) =>
-    String(row.notas || '').includes(`Operación ${op.operationNumber}`)
-      || String(row.notas || '').includes(`Operacion ${op.operationNumber}`)
-      || String(row.notas || '').includes(`__BANK_IMPORT__:${op.sourceBank.toUpperCase()}:${op.operationNumber}`)) : null;
+  const findDuplicate = (op) => {
+    if (!op.operationNumber) return null;
+    const isBbvaReceipt = receiptBank(op) === 'bbva';
+    return rows.find((row) => {
+      const note = String(row.notas || '').trim();
+      const isBbvaPayment = row.tarjetaPago === 'bbva';
+      if (!isBbvaReceipt && isBbvaPayment) return false;
+      if (note === importNote(op)) return true;
+      if (isBbvaReceipt && !isBbvaPayment) return false;
+      if (isBbvaReceipt && note === `__BANK_IMPORT__:BCP:${op.operationNumber}`) return true;
+      return [...note.matchAll(/operaci[oó]n\s+([0-9a-f-]+)\b/gi)].some((match) => match[1] === op.operationNumber);
+    });
+  };
   const updateItem = (id, changes) => setItems((current) => current.map((item) => item.id === id ? { ...item, ...changes } : item));
 
   const analyze = (value = rawText) => {
@@ -77,7 +88,7 @@ export default function ModalImportarOperacionBancaria({ userId, ownerName, card
       concepto: 'pago_tarjeta', metodoPago: 'debito', moneda: operation.chargedCurrency,
       monto: Number(operation.chargedAmount), fecha: operation.date, tarjeta: operation.sourceBank,
       tarjetaPago: operation.cardType, pagoObjetivo: paymentTarget,
-      notas: `__BANK_IMPORT__:${operation.sourceBank.toUpperCase()}${operation.operationNumber ? `:${operation.operationNumber}` : ''}`,
+      notas: importNote(operation),
     };
     if (paymentTarget === 'USD' && operation.chargedCurrency === 'PEN') {
       body.tipoCambioDia = rate;

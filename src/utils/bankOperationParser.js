@@ -15,10 +15,12 @@ const MONTHS_ES = {
 };
 
 const stripMarkup = (value) => String(value || '')
+  .replace(/\*{3}([^*\n]+)\*{3}/g, '$1')
   .replace(/\*\*([^*\n]+)\*\*/g, '$1')
   .replace(/\[[^\]]*\]\([^)]*\)/g, (match) => match.replace(/^\[|\]\([^)]*\)$/g, ''))
   .replace(/\u00a0/g, ' ')
-  .replace(/\r/g, '');
+  .replace(/\r/g, '')
+  .replace(/^[\t ]*\|[^\n]*\|[\t ]*$/gm, (row) => row.replace(/\|/g, ' '));
 
 const fold = (value) => String(value || '')
   .normalize('NFD')
@@ -48,7 +50,8 @@ export function cardTypeFromProduct(productName) {
 }
 
 function parseSpanishDate(text) {
-  const match = text.match(/(\d{1,2})(?:\s+de)?\s+([a-záéíóúñ]+)(?:\s+de)?\s+(\d{4})/i);
+  // Acepta "10 de noviembre del 2026" (iO) y "17 noviembre, 2026" (BBVA).
+  const match = text.match(/(\d{1,2})(?:\s+de)?\s+([a-záéíóúñ]+),?(?:\s+del?)?\s+(\d{4})/i);
   if (!match) return '';
   const monthName = fold(match[2]);
   const month = MONTHS_ES[monthName]
@@ -126,8 +129,37 @@ export function parseBankOperation(input) {
     };
   }
 
+  // Un lote puede omitir el encabezado de BBVA al separar la constancia.
+  const isBbvaOwnCardPayment = normalized.includes('pagar tarjetas propias') && (
+    /\bbbva\b/.test(normalized) || (
+      normalized.includes('importe transferido') && normalized.includes('fecha y hora de la operacion')
+      && normalized.includes('numero de tarjeta')
+    )
+  );
+  if (isBbvaOwnCardPayment) {
+    const amountMatch = text.match(/Importe\s+cargado\s*:?\s*(S\/|US\$|USD|\$)\s*([\d.,]+)/i)
+      || text.match(/Importe\s+transferido\s*:?\s*(S\/|US\$|USD|\$)\s*([\d.,]+)/i);
+    const amount = parseBankAmount(amountMatch?.[2]);
+    const currency = /^S\/$/i.test(amountMatch?.[1] || '') ? 'PEN' : 'USD';
+    const date = parseSpanishDate(text.match(/Fecha\s+y\s+hora\s+de\s+la\s+operaci[oó]n\s*:?\s*([^\n]+(?:\n\s*[^\n]+)?)/i)?.[1] || text);
+    const cardLast4 = text.match(/N[uú]mero\s+de\s+tarjeta\s*:?\s*(?:•|\*|X)*\s*(\d{4})/i)?.[1] || '';
+    const operationNumber = text.match(/N[uú]mero\s+de\s+operaci[oó]n\s*:?\s*(\d{5,})/i)?.[1] || '';
+    const missing = [];
+    if (!amount) missing.push('monto');
+    if (!date) missing.push('fecha');
+    if (missing.length) return { ok: false, error: `No se pudo reconocer: ${missing.join(', ')}.` };
+    return {
+      ok: true,
+      operation: {
+        kind: 'card_payment', amount, currency, chargedAmount: amount, chargedCurrency: currency,
+        exchangeRate: null, date, cardType: 'bbva', productName: 'BBVA', cardLast4,
+        receiptBank: 'bbva', sourceBank: 'bcp', sourceLast4: '', operationNumber,
+      },
+    };
+  }
+
   if (!normalized.includes('pago a tu tarjeta') && !normalized.includes('pago de tarjeta propia')) {
-    return { ok: false, error: 'Se reconocen pagos de tarjeta BCP, IO y constancias de pago de tarjeta Interbank.' };
+    return { ok: false, error: 'Se reconocen pagos de tarjeta BCP, IO, BBVA y constancias de pago de tarjeta Interbank.' };
   }
 
   const amountMatch = text.match(/Monto\s+pagado\s+(?:S\/|US\$|USD|\$)\s*([\d.,]+)/i)
@@ -191,6 +223,7 @@ function splitBankOperationTexts(input) {
   const startPatterns = [
     /Constancia\s+de\s+pago(?=\s+C[oó]digo\s+de\s+operaci[oó]n)/gi,
     /Realizaste\s+un\s+pago\s+a\s+tu\s+tarjeta/gi,
+    /Has\s+realizado\s+con\s+[eé]xito\s+la\s+operaci[oó]n/gi,
     /Fecha\s+y\s+hora\s*:?[^\n]*(?:\n|\s)[\s\S]{0,300}?Empresa\s*:\s*(?:\*\*)?IO\s+DE\s+BCP/gi,
   ];
   startPatterns.forEach((pattern) => {
