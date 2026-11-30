@@ -11,6 +11,108 @@ import { createExpenseWithDuplicateCheck } from '../utils/createExpense';
 import * as XLSX from 'xlsx';
 import ModalGastoCreditoMasivo, { compareBulkExpenses, debitPaymentBody, parseBulkRows, pdfLinesToBulkText, pdfTextItemsToLines, spreadsheetToBulkLines } from './ModalGastoCreditoMasivo';
 
+test('el PDF Amex usa el año del ciclo y elige la tarjeta para comparar el período', async () => {
+  const originalFetch = global.fetch;
+  pdfjsLib.getDocument.mockReturnValue({ promise: Promise.resolve({
+    numPages: 1,
+    getPage: async () => ({ getTextContent: async () => ({
+      items: [
+        'Estado de Cuenta Tarjeta American Express',
+        'Ciclo de Facturación',
+        '23/10/26 22/11/26',
+        '30Oct 29Oct PRIMERA COMPRA CONSUMO 45.00',
+        '31Oct 30Oct SEGUNDA COMPRA CONSUMO 45.00',
+        '06Nov 05Nov TERCERA COMPRA CONSUMO 62.00',
+        'Información vigente en 2027',
+      ].map((str, index) => ({ str, transform: [1, 0, 0, 1, 45, 560 - index * 10] })),
+    }) }),
+  }) });
+  const creditExpense = { metodoPago: 'credito', tarjeta: 'bcp_amex', moneda: 'PEN', monto: 45, concepto: 'gusto' };
+  const saved = [
+    { ...creditExpense, id: 1, fecha: '2026-10-30', notas: 'Compra conciliada' },
+    { ...creditExpense, id: 2, fecha: '2026-11-03', monto: 75, notas: 'Gasto sin movimiento en el PDF' },
+    { ...creditExpense, id: 3, fecha: '2026-11-16', notas: 'Gasto muy posterior al período' },
+    { ...creditExpense, id: 4, fecha: '2026-10-29', tarjeta: 'io', notas: 'Gasto de otra tarjeta' },
+    { ...creditExpense, id: 5, fecha: '2026-11-06', monto: 75, notas: 'Gasto posterior sin coincidencia' },
+    { ...creditExpense, id: 6, fecha: '2026-11-06', monto: 62, notas: 'Compra registrada al día siguiente' },
+  ];
+  global.fetch = jest.fn(async (url) => ({
+    ok: true,
+    json: async () => String(url).includes('/cards') ? [{ tipo: 'io', label: 'iO' }, { tipo: 'bcp_amex', label: 'BCP Amex' }] : saved,
+  }));
+  try {
+    const { container } = render(<ModalGastoCreditoMasivo userId={1} onClose={jest.fn()} onSaved={jest.fn()} />);
+    await screen.findByRole('option', { name: 'BCP Amex' });
+    expect(screen.getByLabelText('Tarjeta para todas las líneas')).toHaveValue('io');
+    fireEvent.change(screen.getByPlaceholderText('Solo si el PDF está protegido'), { target: { value: 'clave-de-prueba' } });
+    const pdfFile = new File(['pdf'], 'estado.pdf', { type: 'application/pdf' });
+    Object.defineProperty(pdfFile, 'arrayBuffer', { value: async () => new ArrayBuffer(1) });
+    fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [pdfFile] } });
+    expect(await screen.findByText('Movimientos en el sistema (3)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Tarjeta para todas las líneas')).toHaveValue('bcp_amex');
+    expect(pdfjsLib.getDocument).toHaveBeenCalledWith(expect.objectContaining({ password: 'clave-de-prueba' }));
+    expect(screen.getByText(/Periodo detectado: 2026-10-29 al 2026-11-05 · Coinciden por fecha y monto: 2\/3/)).toBeInTheDocument();
+    expect(screen.getByText('Compra conciliada').closest('tr')).toHaveTextContent('SEGUNDA COMPRA');
+    expect(screen.getByText('Compra registrada al día siguiente').closest('tr')).toHaveTextContent('TERCERA COMPRA');
+    const systemOnlyRow = screen.getByText('Gasto sin movimiento en el PDF').closest('tr');
+    expect(systemOnlyRow.cells[0]).toBeEmptyDOMElement();
+    expect(systemOnlyRow).toHaveTextContent('2026-11-03');
+    expect(screen.queryByText('Gasto muy posterior al período')).not.toBeInTheDocument();
+    expect(screen.queryByText('Gasto posterior sin coincidencia')).not.toBeInTheDocument();
+    expect(screen.queryByText('Gasto de otra tarjeta')).not.toBeInTheDocument();
+  } finally {
+    global.fetch = originalFetch;
+    pdfjsLib.getDocument.mockReset();
+    localStorage.removeItem('credit-statement-password:1');
+  }
+});
+
+test('el ciclo de enero conserva las compras de diciembre en el año anterior', () => {
+  const text = pdfLinesToBulkText([
+    'Ciclo de Facturación 23/12/26 al 22/01/27',
+    '02Ene 31Dic COMPRA DE FIN DE AÑO CONSUMO 12.00',
+    '04Ene 03Ene COMPRA DE ENERO CONSUMO 40.00',
+  ]);
+  expect(parseBulkRows(text).rows.map(({ body }) => body.fecha)).toEqual(['2026-12-31', '2027-01-03']);
+});
+
+test('concilia una devolución por su código y conserva la revisión si cambia la lista del panel', async () => {
+  const originalFetch = global.fetch;
+  const refund = {
+    id: 13, fecha: '2026-11-05', moneda: 'USD', monto: 606.99, concepto: 'ingreso',
+    metodoPago: 'credito', tarjeta: 'bcp_amex', notas: '__REFUND__:2:13', saleSku: 'MS-451', productoVinculadoId: 23,
+  };
+  global.fetch = jest.fn(async (url) => ({
+    ok: true,
+    json: async () => String(url).includes('/cards') ? [{ tipo: 'bcp_amex' }] : [refund],
+  }));
+  try {
+    const { rerender } = render(<ModalGastoCreditoMasivo userId={1} existingRows={[]} />);
+    fireEvent.change(screen.getByLabelText('Líneas de gastos'), { target: {
+      value: 'gusto | USD | 606.99 | 05/11/2026 | Compra\ncashback | USD | 606.99 | 05/11/2026 | Devolución',
+    } });
+    const refundRow = (await screen.findByText('MS-451')).closest('tr');
+    expect(refundRow).toHaveTextContent('Devolución');
+    expect(screen.queryByText('__REFUND__:2:13')).not.toBeInTheDocument();
+    const check = refundRow.querySelector('input[type="checkbox"]');
+    expect(check).toBeChecked();
+    fireEvent.click(check);
+    expect(check).not.toBeChecked();
+    const comparison = screen.getByRole('columnheader', { name: 'Movimientos en el sistema (1)' }).closest('table').parentElement;
+    comparison.scrollTop = 120;
+
+    rerender(<ModalGastoCreditoMasivo userId={1} existingRows={[{ ...refund }]} />);
+
+    expect(screen.getByText('MS-451').closest('tr')).toBe(refundRow);
+    expect(check).not.toBeChecked();
+    expect(comparison).toBeInTheDocument();
+    expect(comparison.scrollTop).toBe(120);
+    expect(global.fetch.mock.calls.filter(([url]) => String(url).endsWith('/gastos'))).toHaveLength(1);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
 test('omite CUOTA DEL MES al importar gastos de crédito desde PDF, CSV y XLSX', () => {
   const pdf = pdfLinesToBulkText([
     '2026',

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { API_URL } from '../api';
 import CloseX from './CloseX';
 import { createExpenseWithDuplicateCheck, ExpenseDuplicateCancelledError } from '../utils/createExpense';
+import { isCardRefundExpense, visibleExpenseDetail } from '../utils/expenseConcepts';
 import * as XLSX from 'xlsx';
 import * as pdfjsLib from 'pdfjs-dist/webpack';
 
@@ -236,15 +237,27 @@ export const spreadsheetToBulkLines = (data, fileName = '', mode = 'credito') =>
 
 const PDF_MONTHS = { ene: 1, feb: 2, mar: 3, abr: 4, may: 5, jun: 6, jul: 7, ago: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12 };
 
-const statementDate = (day, monthText, year) => {
+const statementCycleEnd = (lines) => {
+  const heading = lines.findIndex((line) => /\bciclo de facturacion\b/.test(normalizeText(line)));
+  if (heading < 0) return null;
+  const dates = [...lines.slice(heading, heading + 4).join(' ').matchAll(/\b\d{1,2}\/(0?[1-9]|1[0-2])\/(20\d{2}|\d{2})\b/g)];
+  const end = dates[1];
+  if (!end) return null;
+  return { month: Number(end[1]), year: Number(end[2].length === 2 ? `20${end[2]}` : end[2]) };
+};
+
+const statementDate = (day, monthText, year, cycleEndMonth) => {
   const month = PDF_MONTHS[normalizeText(monthText).slice(0, 3)];
-  return month ? `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year}` : '';
+  const transactionYear = month - cycleEndMonth > 6 ? Number(year) - 1 : year;
+  return month ? `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${transactionYear}` : '';
 };
 
 export const pdfLinesToBulkText = (lines, mode = 'credito') => {
   const allText = lines.join(' ');
-  const detectedYear = allText.match(/\b(20\d{2})\b/)?.[1]
-    || (allText.match(/\b\d{1,2}\/\d{1,2}\/(\d{2})\b/)?.[1] ? `20${allText.match(/\b\d{1,2}\/\d{1,2}\/(\d{2})\b/)[1]}` : String(new Date().getFullYear()));
+  const cycleEnd = statementCycleEnd(lines);
+  const shortYear = allText.match(/\b\d{1,2}\/\d{1,2}\/(\d{2})\b/)?.[1];
+  const detectedYear = cycleEnd?.year || allText.match(/\b(20\d{2})\b/)?.[1]
+    || (shortYear ? `20${shortYear}` : new Date().getFullYear());
   let pdfSection = '';
   let inInstallmentPlanDetails = false;
   return lines.flatMap((line) => {
@@ -276,7 +289,7 @@ export const pdfLinesToBulkText = (lines, mode = 'credito') => {
       // El marcador proviene de la columna visual real del PDF y tiene
       // prioridad. El código 840 queda solo como respaldo para PDFs antiguos.
       const currency = bcp[8]?.toUpperCase() || (/\b840\b/.test(middle) ? 'USD' : 'PEN');
-      const date = statementDate(bcp[3], bcp[4], detectedYear);
+      const date = statementDate(bcp[3], bcp[4], detectedYear, cycleEnd?.month);
       const amount = toAmount(bcp[6]);
       if (!date || !amount) return [];
       const concept = mode === 'debito' ? 'pago_tarjeta' : mode === 'debito_abonos' ? abonoConcept(description) : mode === 'debito_gastos' ? debitExpenseConcept(description) : isRefund ? 'cashback' : classifyExpenseConcept(description);
@@ -293,7 +306,7 @@ export const pdfLinesToBulkText = (lines, mode = 'credito') => {
       if (mode === 'debito' ? !isPayment : mode === 'debito_abonos' ? false : mode === 'debito_gastos' ? pdfSection === 'credits' && !isRefund : (isPayment || (pdfSection === 'credits' && !isRefund))) return [];
       if (mode === 'debito_gastos' && isRefund) return [];
       if (!['debito', 'debito_abonos'].includes(mode) && !['purchases', 'installments'].includes(pdfSection) && !isRefund) return [];
-      const date = statementDate(io[1], io[2], detectedYear);
+      const date = statementDate(io[1], io[2], detectedYear, cycleEnd?.month);
       const amount = toAmount(io[4]);
       if (!date || !amount) return [];
       const description = io[3].trim();
@@ -582,7 +595,9 @@ export const compareBulkExpenses = (importedRows, savedRows, card, mode = 'credi
       ? [{ ...row, monto: row.saleReceivedAmount, fecha: row.salePaidAt || row.fecha }]
       : [];
   }) : (savedRows || []);
-  const candidates = savedMovements.filter((row) => !(['debito_abonos', 'debito_gastos'].includes(mode) && ignoredInternalTransfer(row.notas)) && (mode === 'debito_abonos'
+  const candidates = savedMovements.filter((row) => String(row.fecha || '').slice(0, 10) >= candidateFrom
+    && String(row.fecha || '').slice(0, 10) <= candidateTo
+    && !(['debito_abonos', 'debito_gastos'].includes(mode) && ignoredInternalTransfer(row.notas)) && (mode === 'debito_abonos'
     ? normalizeText(row.metodoPago) === 'debito'
       && normalizeText(row.moneda) === 'pen'
       && (isSavedCardPayment(row)
@@ -593,12 +608,11 @@ export const compareBulkExpenses = (importedRows, savedRows, card, mode = 'credi
       && !['ingreso', 'ingresos', 'cashback'].includes(normalizeText(row.concepto))
     : normalizeText(row.metodoPago) === mode
       && (mode !== 'debito' || normalizeText(row.concepto) === 'pago_tarjeta')
-      && normalizeText(mode === 'debito' ? row.tarjetaPago : row.tarjeta).replace(/[^a-z0-9]/g, '') === normalizedCard)
-    && String(row.fecha || '').slice(0, 10) >= candidateFrom
-    && String(row.fecha || '').slice(0, 10) <= candidateTo)
+      && normalizeText(mode === 'debito' ? row.tarjetaPago : row.tarjeta).replace(/[^a-z0-9]/g, '') === normalizedCard))
     .sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')) || Number(a.monto || 0) - Number(b.monto || 0));
   const used = new Set();
-  const pairs = imported.map((source, sourceIndex) => {
+  const isSavedRefund = (row) => normalizeText(row.concepto) === 'cashback' || isCardRefundExpense(row);
+  const findMatch = (source, maximumDateDifference) => {
     const matchingIndexes = candidates.map((target, candidateIndex) => ({ target, candidateIndex }))
       .filter(({ target, candidateIndex }) => !used.has(candidateIndex)
         && (mode !== 'debito_gastos' || source.concepto !== 'pago_tarjeta' || isSavedCardPayment(target))
@@ -606,24 +620,42 @@ export const compareBulkExpenses = (importedRows, savedRows, card, mode = 'credi
           && (source.concepto === 'pago_tarjeta'
             ? isSavedCardPayment(target)
             : ['ingreso', 'ingresos'].includes(normalizeText(target.concepto)))))
-        && (source.concepto !== 'cashback' || normalizeText(target.concepto) === 'cashback')
+        && (mode === 'credito'
+          ? (source.concepto === 'cashback') === isSavedRefund(target)
+          : source.concepto !== 'cashback' || normalizeText(target.concepto) === 'cashback')
         && matchingAmounts(source, target, exchangeRates[source._lineNumber], mode)
-        && Math.abs(dayValue(target.fecha) - dayValue(source.fecha)) <= oneDay)
+        && Math.abs(dayValue(target.fecha) - dayValue(source.fecha)) <= maximumDateDifference)
       .sort((a, b) => (mode === 'debito_gastos'
         ? Number(isSavedCardPayment(a.target) !== (source.concepto === 'pago_tarjeta')) - Number(isSavedCardPayment(b.target) !== (source.concepto === 'pago_tarjeta'))
         : 0) || Math.abs(dayValue(a.target.fecha) - dayValue(source.fecha)) - Math.abs(dayValue(b.target.fecha) - dayValue(source.fecha)));
     const index = matchingIndexes[0]?.candidateIndex ?? -1;
     if (index >= 0) used.add(index);
-    return { source, sourceIndex: source._lineNumber, target: index >= 0 ? candidates[index] : null };
-  });
+    return index >= 0 ? candidates[index] : null;
+  };
+  const exactCreditMatches = mode === 'credito' ? imported.map((source) => findMatch(source, 0)) : [];
+  const pairs = imported.map((source, index) => ({
+    source,
+    sourceIndex: source._lineNumber,
+    target: exactCreditMatches[index] || findMatch(source, oneDay),
+  }));
   const missing = pairs.filter((pair) => !pair.target).map((pair) => pair.source);
-  const remaining = candidates.filter((_, index) => !used.has(index));
-  if (mode === 'debito_abonos') {
+  const remaining = candidates.filter((row, index) => {
+    const date = String(row.fecha || '').slice(0, 10);
+    return !used.has(index) && (mode !== 'credito' || (date >= from && date <= to));
+  });
+  if (mode === 'credito' || mode === 'debito_abonos') {
     const displayRows = [
       ...pairs.map((pair) => ({ imported: pair.source, saved: pair.target, matched: Boolean(pair.target), sourceIndex: pair.sourceIndex })),
       ...remaining.map((saved) => ({ imported: null, saved, matched: false, sourceIndex: null })),
     ];
-    return { from, to, totalImported: imported.length, matched: used.size, missing, pairs, displayRows, imported, candidates, onlyInSystem: remaining };
+    if (mode === 'credito') {
+      const displayDate = (row) => String(row.imported?.fecha || row.saved?.fecha || '').slice(0, 10);
+      displayRows.sort((a, b) => displayDate(a).localeCompare(displayDate(b)));
+    }
+    const shownCandidates = mode === 'credito'
+      ? displayRows.flatMap((row) => row.saved ? [row.saved] : [])
+      : candidates;
+    return { from, to, totalImported: imported.length, matched: used.size, missing, pairs, displayRows, imported, candidates: shownCandidates, onlyInSystem: remaining };
   }
   const importedDates = [...new Set(imported.map((row) => row.fecha))].sort();
   const systemGroups = new Map(importedDates.map((date) => [date, []]));
@@ -708,7 +740,7 @@ function ExpenseComparisonRows({ comparison, reviewed, setReviewed, conceptOverr
             {mode === 'debito' && saved.moneda === 'PEN' && validExchangeRate(saved.tasaUsdPen) && (
               <span className="block text-xs">Equivale a {amountLabel('USD', money(Math.abs(Number(saved.monto)) / Number(saved.tasaUsdPen)))} · TC {Number(saved.tasaUsdPen).toFixed(4)}</span>
             )}
-            <span className={acceptedMatch ? 'block text-emerald-700' : 'block text-gray-500'}>{saved.notas || ''}</span>
+            <span className={acceptedMatch ? 'block text-emerald-700' : 'block text-gray-500'}>{visibleExpenseDetail(saved, '')}</span>
           </div>}
         </td>
       </tr>
@@ -717,6 +749,7 @@ function ExpenseComparisonRows({ comparison, reviewed, setReviewed, conceptOverr
 }
 
 const EMPTY_ROWS = [];
+const cardValue = (card) => card?.type || card?.tipo || card?.label || card?.name || '';
 
 const suggestedPaymentCard = (note, cards) => {
   const description = normalizeText(note);
@@ -728,11 +761,12 @@ const suggestedPaymentCard = (note, cards) => {
 
 export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_ROWS, expenseConcepts = [], mode = 'credito', onClose, onSaved }) {
   const [cards, setCards] = useState([]);
-  const [systemRows, setSystemRows] = useState(existingRows);
+  const [systemRows, setSystemRows] = useState(null);
   const [loadingSystemRows, setLoadingSystemRows] = useState(true);
   const [systemRowsError, setSystemRowsError] = useState(false);
   const [loadingCards, setLoadingCards] = useState(true);
-  const [tarjeta, setTarjeta] = useState('');
+  const [cardSelection, setTarjeta] = useState('');
+  const [pdfCreditCard, setPdfCreditCard] = useState('');
   const [banco, setBanco] = useState('bcp');
   const [bulkText, setBulkText] = useState('');
   const [saving, setSaving] = useState(false);
@@ -746,6 +780,9 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
   const [exchangeRates, setExchangeRates] = useState({});
   const [debitView, setDebitView] = useState('pagos');
   const activeMode = mode === 'debito' ? (debitView === 'gastos' ? 'debito_gastos' : debitView === 'abonos' ? 'debito_abonos' : 'debito') : mode;
+  const tarjeta = cardSelection || cardValue(pdfCreditCard
+    ? cards.find((card) => cardValue(card) === pdfCreditCard)
+    : cards[0]);
   const selectedCard = ['debito_gastos', 'debito_abonos'].includes(activeMode) ? banco : tarjeta;
   const currentUser = useMemo(() => {
     try { return JSON.parse(localStorage.getItem('user') || 'null'); } catch { return null; }
@@ -755,7 +792,6 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
   const [showPdfPassword, setShowPdfPassword] = useState(false);
 
   const cardLabel = (c) => c?.label || c?.name || c?.tipo || c?.type || '';
-  const cardValue = (c) => c?.type || c?.tipo || c?.label || c?.name || '';
   const conceptOptions = useMemo(() => {
     if (activeMode === 'debito') return [{ value: 'pago_tarjeta', label: 'Pago a tarjeta' }];
     if (activeMode === 'debito_abonos') return [{ value: 'ingreso', label: 'Ingreso' }, { value: 'pago_tarjeta', label: 'Pago a tarjeta' }];
@@ -770,8 +806,8 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
 
   useEffect(() => {
     let alive = true;
-    setLoadingSystemRows(true);
-    setSystemRowsError(false);
+    setLoadingCards(true);
+    setTarjeta('');
     (async () => {
       try {
         const token = localStorage.getItem('token');
@@ -781,9 +817,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
         });
         const data = await res.json();
         if (!alive) return;
-        const arr = Array.isArray(data) ? data : [];
-        setCards(arr);
-        setTarjeta(arr[0]?.tipo || arr[0]?.type || '');
+        setCards(Array.isArray(data) ? data : []);
       } catch {
         if (alive) setCards([]);
       } finally {
@@ -795,36 +829,39 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
 
   useEffect(() => {
     let alive = true;
+    setSystemRows(null);
+    setLoadingSystemRows(true);
+    setSystemRowsError(false);
     (async () => {
       try {
         const token = localStorage.getItem('token');
-        const currentUser = JSON.parse(localStorage.getItem('user') || 'null');
         const isAdmin = currentUser?.role === 'admin';
         const query = isAdmin && userId ? `?userId=${encodeURIComponent(userId)}` : '';
         const url = isAdmin ? `${API_URL}/gastos/all${query}` : `${API_URL}/gastos`;
         const response = await fetch(url, { headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
         if (!response.ok) throw new Error(await response.text());
         const data = await response.json();
-        if (!Array.isArray(data)) throw new Error('La lista de pagos no es válida.');
+        if (!Array.isArray(data)) throw new Error('La lista de movimientos no es válida.');
         if (alive) setSystemRows(data);
       } catch {
-        if (alive) {
-          setSystemRows(existingRows);
-          setSystemRowsError(true);
-        }
+        if (alive) setSystemRowsError(true);
       } finally {
         if (alive) setLoadingSystemRows(false);
       }
     })();
     return () => { alive = false; };
-  }, [userId, existingRows]);
+  }, [userId, currentUser]);
 
   const preview = useMemo(() => parseBulkRows(bulkText, activeMode), [bulkText, activeMode]);
   const effectiveRows = useMemo(() => ['debito_abonos', 'debito_gastos'].includes(activeMode)
     ? preview.rows.map((row) => ({ ...row, body: { ...row.body, concepto: conceptOverrides[row.lineNumber] || row.body.concepto } }))
     : preview.rows, [preview.rows, activeMode, conceptOverrides]);
   const hasAbonoPayments = activeMode === 'debito_abonos' && effectiveRows.some((row) => row.body.concepto === 'pago_tarjeta');
-  const comparison = useMemo(() => compareBulkExpenses(effectiveRows, systemRows, selectedCard, activeMode, exchangeRates), [effectiveRows, systemRows, selectedCard, activeMode, exchangeRates]);
+  const comparison = useMemo(() => (
+    loadingSystemRows || (activeMode === 'credito' && !selectedCard)
+      ? null
+      : compareBulkExpenses(effectiveRows, systemRows ?? existingRows, selectedCard, activeMode, exchangeRates)
+  ), [effectiveRows, systemRows, existingRows, selectedCard, activeMode, exchangeRates, loadingSystemRows]);
 
   const loadFile = async (file) => {
     if (!file) return;
@@ -834,6 +871,10 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
         const pdfLines = await extractPdfTextLines(file, pdfPassword);
         const value = pdfLinesToBulkText(pdfLines, activeMode);
         if (!value.trim()) throw new Error(activeMode === 'debito' ? 'No se encontraron pagos a tarjeta en el PDF.' : activeMode === 'debito_abonos' ? 'No se encontraron abonos en el PDF.' : 'No se encontraron gastos en el PDF.');
+        const isAmexStatement = activeMode === 'credito' && pdfLines.some((line) =>
+          /\bestado de cuenta(?: de)? tarjeta american express\b/.test(normalizeText(line)));
+        setPdfCreditCard(isAmexStatement ? 'bcp_amex' : '');
+        if (isAmexStatement) setTarjeta('');
         setBulkText(value);
         setFileName(file.name);
         setReviewed({});
@@ -845,6 +886,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
       const lines = spreadsheetToBulkLines(await file.arrayBuffer(), file.name, activeMode);
       if (!lines) throw new Error(activeMode === 'debito_abonos' ? 'Faltan las columnas Fecha y Abonos/Haber.' : 'Faltan las columnas Fecha y Monto/Importe.');
       if (!lines.length) throw new Error(activeMode === 'debito' ? 'No se encontraron pagos a tarjeta en el archivo.' : activeMode === 'debito_abonos' ? 'No se encontraron abonos en el archivo.' : 'No se encontraron gastos en el archivo.');
+      setPdfCreditCard('');
       setBulkText(lines.join('\n'));
       setFileName(file.name);
       setReviewed({});
@@ -890,8 +932,8 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
 
     if (!['debito_gastos', 'debito_abonos'].includes(activeMode) && !cards.length) return setError('No tienes tarjetas registradas.');
     if (!selectedCard) return setError('Selecciona una tarjeta o banco.');
-    if (mode === 'debito' && loadingSystemRows) return setError('Espera a que termine de cargar la comparación.');
-    if (mode === 'debito' && systemRowsError) return setError('No se pudieron cargar los movimientos existentes. Cierra y vuelve a abrir para comparar antes de guardar.');
+    if (loadingSystemRows) return setError('Espera a que termine de cargar la comparación.');
+    if (systemRowsError) return setError('No se pudieron cargar los movimientos existentes. Cierra y vuelve a abrir para comparar antes de guardar.');
 
     const token = localStorage.getItem('token');
     if (!token) return setError('No hay sesion.');
@@ -1033,8 +1075,8 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
             {successMsg}
           </div>
         )}
-        {mode === 'debito' && loadingSystemRows && <div className="mb-3 text-sm text-gray-600">{activeMode === 'debito' ? 'Cargando pagos existentes para comparar...' : activeMode === 'debito_abonos' ? 'Cargando abonos existentes para comparar...' : 'Cargando gastos existentes para comparar...'}</div>}
-        {mode === 'debito' && systemRowsError && <div className="mb-3 text-sm text-red-700">No se pudieron cargar los movimientos existentes. Vuelve a abrir este formulario antes de guardar.</div>}
+        {loadingSystemRows && <div className="mb-3 text-sm text-gray-600">{activeMode === 'debito' ? 'Cargando pagos existentes para comparar...' : activeMode === 'debito_abonos' ? 'Cargando abonos existentes para comparar...' : 'Cargando gastos existentes para comparar...'}</div>}
+        {systemRowsError && <div className="mb-3 text-sm text-red-700">No se pudieron cargar los movimientos existentes. Vuelve a abrir este formulario antes de guardar.</div>}
 
         {activeMode === 'debito_gastos' || (activeMode === 'debito_abonos' && !hasAbonoPayments) ? null : loadingCards ? (
           <div className="text-sm text-gray-600 mb-3">Cargando tarjetas...</div>
@@ -1061,6 +1103,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
               onChange={(e) => setTarjeta(e.target.value)}
               disabled={!cards.length}
             >
+              {!tarjeta && cards.length > 0 && <option value="" disabled>Selecciona una tarjeta</option>}
               {cards.map((c) => (
                 <option key={cardValue(c)} value={cardValue(c)}>{cardLabel(c)}</option>
               ))}
@@ -1139,7 +1182,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
             </button>
             <button
               type="submit"
-              disabled={saving || (activeMode !== 'debito_gastos' && (activeMode !== 'debito_abonos' || hasAbonoPayments) && !cards.length) || (mode === 'debito' && (loadingSystemRows || systemRowsError))}
+              disabled={saving || (activeMode !== 'debito_gastos' && (activeMode !== 'debito_abonos' || hasAbonoPayments) && !cards.length) || loadingSystemRows || systemRowsError}
               className="px-5 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60"
             >
               {saving ? 'Guardando...' : 'Guardar masivo'}

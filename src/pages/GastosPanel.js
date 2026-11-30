@@ -18,7 +18,7 @@ import PrestamosPanel from '../components/PrestamosPanel';
 import ModalAnalisisGastosMes from '../components/ModalAnalisisGastosMes';
 import ModalCiclosTarjeta from '../components/ModalCiclosTarjeta';
 import ModalImportarOperacionBancaria from '../components/ModalImportarOperacionBancaria';
-import { buildExpenseConceptCategoryMap, isCardRefundExpense, isIncomeExpenseConcept, normalizeExpenseConcept, visibleExpenseNotes } from '../utils/expenseConcepts';
+import { buildExpenseConceptCategoryMap, isCardRefundExpense, isIncomeExpenseConcept, normalizeExpenseConcept, visibleExpenseDetail, visibleExpenseNotes } from '../utils/expenseConcepts';
 import { getAnalyticsSummary } from '../services/analytics';
 import { notifyGastosChanged, subscribeGastosChanges } from '../utils/gastosSync';
 import { notifySalesChanged } from '../utils/salesSync';
@@ -1235,8 +1235,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                 <tbody>
                   {creditRowsFiltered.map((g) => {
                     const isRefund = isCardRefundExpense(g);
-                    // Un reembolso recibido en la tarjeta se muestra como Devo/Cash con el código del producto.
-                    const detalle = isRefund ? (g.saleSku || (g.productoVinculadoId ? `MS-${g.productoVinculadoId}` : '-')) : visibleExpenseNotes(g.notas);
+                    const detalle = visibleExpenseDetail(g);
                     const isCashback = isRefund || normalizeExpenseConcept(g.concepto) === 'cashback';
                       return (
                     <tr key={g.id} className="border-t border-gray-100 hover:bg-gray-50/60">

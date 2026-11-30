@@ -18,6 +18,7 @@ test('al editar un pago en soles recalcula el monto USD con el tipo de cambio', 
   try {
     render(<ModalEditarGasto gasto={gasto} onClose={jest.fn()} onSaved={onSaved} />);
     await screen.findByRole('option', { name: 'iO' });
+    expect(screen.queryByText(/Clasificación financiera/)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Monto (S/)'), { target: { value: '380' } });
     fireEvent.change(screen.getByLabelText('Tipo de cambio (S/ por $)'), { target: { value: '3.8' } });
     expect(screen.getByText('Equivale a $ 100.00')).toBeInTheDocument();

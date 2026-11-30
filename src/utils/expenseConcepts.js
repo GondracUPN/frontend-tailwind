@@ -67,3 +67,8 @@ export const isCardRefundExpense = (row) => /^__REFUND__:\d+(:\d+)?$/.test(Strin
 
 export const visibleExpenseNotes = (notes, fallback = '-') =>
   isTechnicalExpenseNote(notes) ? fallback : (String(notes || '').trim() || fallback);
+
+export const visibleExpenseDetail = (row, fallback = '-') => {
+  if (!isCardRefundExpense(row)) return visibleExpenseNotes(row?.notas, fallback);
+  return row.saleSku || (row.productoVinculadoId ? `MS-${row.productoVinculadoId}` : fallback);
+};
