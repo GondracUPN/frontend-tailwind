@@ -538,6 +538,11 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
     }
   };
   const refreshTotals = async () => reloadAll({ includeGastos: false, useCache: false, silent: true });
+  const onBillingCycleSaved = (updated) => {
+    if (!updated?.id) return;
+    setCardsSummary((current) => current.map((card) => card.id === updated.id ? { ...card, billingCycles: updated.billingCycles } : card));
+    refreshTotals();
+  };
 
   const displayConcepto = (c, metodoPago = '') => {
     const n = String(c || '').toLowerCase().replace(/\s+/g,'_');
@@ -1318,6 +1323,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
           userId={targetUserId}
           existingRows={rows}
           expenseConcepts={expenseConcepts}
+          onStatementSaved={onBillingCycleSaved}
           onClose={() => setShowCreBulk(false)}
           onSaved={(createdRows, { failed = [] } = {}) => {
             if (Array.isArray(createdRows)) createdRows.forEach(upsertRow);
@@ -1527,6 +1533,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
         <ModalCiclosTarjeta
           rows={rows}
           cards={cardsSummary}
+          onStatementSaved={onBillingCycleSaved}
           onRowUpdated={(updated) => {
             if (!updated?.id) return;
             setRows((current) => sortRows([updated, ...current.filter((row) => row.id !== updated.id)]));

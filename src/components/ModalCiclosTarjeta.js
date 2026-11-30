@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { API_URL } from '../api';
+import api, { API_URL } from '../api';
+import { isCardRefundExpense, visibleExpenseDetail } from '../utils/expenseConcepts';
 
 const TIPO_CAMBIO = 3.7;
 
@@ -217,8 +218,9 @@ const getPaymentAllocation = (g) => {
 const isCardPayment = (g) =>
   g?.metodoPago === 'debito' && String(g?.concepto || '').trim().toLowerCase() === 'pago_tarjeta';
 
-const isCardCashback = (g) =>
-  g?.metodoPago === 'credito' && String(g?.concepto || '').trim().toLowerCase() === 'cashback';
+const isCardRefundOrCashback = (g) =>
+  g?.metodoPago === 'credito'
+  && (String(g?.concepto || '').trim().toLowerCase() === 'cashback' || isCardRefundExpense(g));
 
 const monthIndex = (year, month) => year * 12 + month;
 const monthsBetween = (from, to) => {
@@ -233,7 +235,14 @@ const monthsBetween = (from, to) => {
   return out;
 };
 
-export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear, selectedMonth }) => {
+const storedCycle = (config) => config && ({
+  start: parseYmd(config.from),
+  end: parseYmd(config.to),
+  due: parseYmd(config.due),
+  endExclusive: false,
+});
+
+export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear, selectedMonth, billingByCard = {} }) => {
   const dates = rows.map((g) => parseYmd(g.fecha)).filter(Boolean);
   const minDate = dates.length ? new Date(Math.min(...dates.map((d) => d.getTime()))) : makeDate(selectedYear, selectedMonth, 1);
   const startMonth = addMonths(minDate.getFullYear(), minDate.getMonth() + 1, -2);
@@ -247,18 +256,26 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
 
   const allByKey = new Map();
   cardKeys.forEach((card) => {
+    const configurations = billingByCard[card] || {};
+    const isAutomaticIoCashback = (row) => cardCycleKey(card) === 'io' && isCardRefundOrCashback(row)
+      && !isCardRefundExpense(row) && !row.cicloOverride;
     const cycles = months
       .map(({ year, month }) => {
-        const cycle = getCycle(card, year, month);
+        const ym = `${year}-${pad(month)}`;
+        const config = configurations[ym];
+        const cycle = storedCycle(config) || getCycle(card, year, month);
         if (!cycle) return null;
         return {
           card,
           year,
           month,
-          ym: `${year}-${pad(month)}`,
+          ym,
           cycle,
+          manualPeriod: Boolean(config),
           items: [],
           totals: { pen: 0, usd: 0, totalPen: 0 },
+          charges: { pen: 0, usd: 0 },
+          refunds: { pen: 0, usd: 0 },
           usedPen: 0,
           paidPenAmount: 0,
           paidUsdAmount: 0,
@@ -273,24 +290,26 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
 
     creditRows
       .filter((g) => normalizeCard(g.tarjeta) === normalizeCard(card))
-      .filter((g) => !(cardCycleKey(card) === 'io' && isCardCashback(g) && !g.cicloOverride))
+      .filter((g) => !isAutomaticIoCashback(g))
       .forEach((g) => {
         const purchaseDate = parseYmd(g.fecha);
         // Si el usuario decidio a que facturacion entra la compra, manda sobre la fecha.
         const overrideIndex = g.cicloOverride
           ? cycles.findIndex((cycle) => cycle.ym === g.cicloOverride)
           : -1;
-        const baseCycleIndex = overrideIndex >= 0
-          ? overrideIndex
-          : cycles.findIndex((cycle) => isDateInCycle(purchaseDate, cycle.cycle));
+        const manualPeriodIndex = cycles.findIndex((entry) =>
+          entry.manualPeriod && isDateInCycle(purchaseDate, entry.cycle));
+        const baseCycleIndex = overrideIndex >= 0 ? overrideIndex : manualPeriodIndex >= 0
+          ? manualPeriodIndex
+          : cycles.findIndex((entry) => isDateInCycle(purchaseDate, entry.cycle));
         if (baseCycleIndex < 0) return;
         const installmentCount = Math.max(1, Math.floor(Number(g.cuotasMeses) || 1));
         const amounts = installmentAmounts(g.monto, installmentCount);
+        const isRefund = isCardRefundOrCashback(g);
         amounts.forEach((rawAmount, installmentIndex) => {
           const target = cycles[baseCycleIndex + installmentIndex];
           if (!target) return;
-          // Salvo en IO (filtrado arriba), una devolucion reduce solo su ciclo.
-          const amount = isCardCashback(g) ? -Math.abs(rawAmount) : rawAmount;
+          const amount = isRefund ? -Math.abs(rawAmount) : rawAmount;
           const allocatedItem = installmentCount > 1
             ? {
                 ...g,
@@ -299,39 +318,44 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
                 cuotaNumero: installmentIndex + 1,
                 cuotasMeses: installmentCount,
               }
-            : g;
+            : isRefund ? { ...g, monto: amount } : g;
           target.items.push(allocatedItem);
-          if (g.moneda === 'USD') target.totals.usd += amount;
-          else target.totals.pen += amount;
+          const currency = g.moneda === 'USD' ? 'usd' : 'pen';
+          target.totals[currency] += amount;
+          if (isRefund) target.refunds[currency] += Math.abs(amount);
+          else target.charges[currency] += amount;
         });
       });
 
+    let creditPen = 0;
+    let creditUsd = 0;
     cycles.forEach((cycle) => {
       cycle.totals.pen = +cycle.totals.pen.toFixed(2);
       cycle.totals.usd = +cycle.totals.usd.toFixed(2);
       cycle.totals.totalPen = +(cycle.totals.pen + cycle.totals.usd * TIPO_CAMBIO).toFixed(2);
-      cycle.usedPen = cycle.totals.totalPen;
-      cycle.pendingPenAmount = cycle.totals.pen;
-      cycle.pendingUsdAmount = cycle.totals.usd;
-      cycle.pendingPen = cycle.totals.totalPen;
+      cycle.usedPen = +(cycle.charges.pen + cycle.charges.usd * TIPO_CAMBIO).toFixed(2);
+      const netPen = +(cycle.totals.pen - creditPen).toFixed(2);
+      const netUsd = +(cycle.totals.usd - creditUsd).toFixed(2);
+      cycle.pendingPenAmount = Math.max(0, netPen);
+      cycle.pendingUsdAmount = Math.max(0, netUsd);
+      creditPen = Math.max(0, -netPen);
+      creditUsd = Math.max(0, -netUsd);
     });
 
     const payments = rows
       .filter((g) => (
         (isCardPayment(g) && normalizeCard(g.tarjetaPago) === normalizeCard(card))
-        || (
-          cardCycleKey(card) === 'io'
-          && isCardCashback(g)
-          && !g.cicloOverride
-          && normalizeCard(g.tarjeta) === normalizeCard(card)
-        )
+        || (isAutomaticIoCashback(g) && normalizeCard(g.tarjeta) === normalizeCard(card))
       ))
       .map((g) => {
-        const allocation = getPaymentAllocation(g);
+        const refund = isAutomaticIoCashback(g);
+        const allocation = refund
+          ? { currency: g.moneda, amount: Math.abs(Number(g.monto)) }
+          : getPaymentAllocation(g);
         return {
           date: parseYmd(g.fecha) || makeDate(1900, 1, 1),
           ...allocation,
-          amount: isCardCashback(g) ? Math.abs(allocation.amount) : allocation.amount,
+          refund,
         };
       })
       .filter((p) => p.amount > 0)
@@ -339,15 +363,22 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
 
     payments.forEach((payment) => {
       let remaining = payment.amount;
+      const pendingKey = payment.currency === 'USD' ? 'pendingUsdAmount' : 'pendingPenAmount';
+      const paidKey = payment.currency === 'USD' ? 'paidUsdAmount' : 'paidPenAmount';
+      const currency = payment.currency === 'USD' ? 'usd' : 'pen';
       for (const cycle of cycles) {
         if (remaining <= 0) break;
-        const pendingKey = payment.currency === 'USD' ? 'pendingUsdAmount' : 'pendingPenAmount';
-        const paidKey = payment.currency === 'USD' ? 'paidUsdAmount' : 'paidPenAmount';
         if (cycle[pendingKey] <= 0) continue;
         const applied = Math.min(cycle[pendingKey], remaining);
-        cycle[paidKey] += applied;
-        cycle[pendingKey] -= applied;
-        remaining -= applied;
+        if (payment.refund) cycle.refunds[currency] += applied;
+        else cycle[paidKey] = +(cycle[paidKey] + applied).toFixed(2);
+        cycle[pendingKey] = +(cycle[pendingKey] - applied).toFixed(2);
+        remaining = +(remaining - applied).toFixed(2);
+      }
+      if (payment.refund && remaining > 0) {
+        const cycle = cycles.find((entry) => entry.manualPeriod && isDateInCycle(payment.date, entry.cycle))
+          || cycles.find((entry) => isDateInCycle(payment.date, entry.cycle));
+        if (cycle) cycle.refunds[currency] += remaining;
       }
     });
 
@@ -376,22 +407,23 @@ const monthLabel = (value) => {
 
 const cycleDisplayEnd = (cycle) => cycle?.endExclusive ? addDays(cycle.end, -1) : cycle?.end;
 
-const cycleMonthForDate = (card, date) => {
+const cycleMonthForDate = (card, date, configurations = {}) => {
   if (!date) return null;
   for (const delta of [-1, 0, 1, 2, 3]) {
     const { year, month } = addMonths(date.getFullYear(), date.getMonth() + 1, delta);
-    const cycle = getCycle(card, year, month);
-    if (cycle && isDateInCycle(date, cycle)) return `${year}-${pad(month)}`;
+    const ym = `${year}-${pad(month)}`;
+    const cycle = storedCycle(configurations[ym]) || getCycle(card, year, month);
+    if (cycle && isDateInCycle(date, cycle)) return ym;
   }
   return null;
 };
 
-export const cycleOptionsForMovement = ({ card, year, month, row, boundary }) => {
+export const cycleOptionsForMovement = ({ card, year, month, row, boundary, configurations }) => {
   const selected = addMonths(year, month, 0);
   const current = `${selected.year}-${pad(selected.month)}`;
-  const dateCycle = cycleMonthForDate(card, parseYmd(row?.fecha));
+  const dateCycle = cycleMonthForDate(card, parseYmd(row?.fecha), configurations);
   let months;
-  if (isCardCashback(row)) {
+  if (isCardRefundOrCashback(row)) {
     if (!dateCycle) return [];
     const [cashbackYear, cashbackMonth] = dateCycle.split('-').map(Number);
     const next = addMonths(cashbackYear, cashbackMonth, 1);
@@ -409,19 +441,19 @@ export const cycleOptionsForMovement = ({ card, year, month, row, boundary }) =>
   } else {
     months = [current];
   }
-  return months.filter((ym) => {
+  return [...new Set([...months, row?.cicloOverride].filter(Boolean))].sort().filter((ym) => {
     const [targetYear, targetMonth] = ym.split('-').map(Number);
-    return getCycle(card, targetYear, targetMonth);
+    return configurations?.[ym] || getCycle(card, targetYear, targetMonth);
   });
 };
 
 // Compras de una tarjeta cerca de los limites del ciclo del mes de pago elegido:
 // un dia antes del inicio, el inicio, un dia antes del cierre, el cierre y el dia
 // siguiente al cierre. Tambien las que el usuario ya movio a/desde este ciclo.
-export const findBoundaryPurchases = ({ creditRows, card, year, month }) => {
-  const cycle = getCycle(card, year, month);
-  if (!cycle) return [];
+export const findBoundaryPurchases = ({ creditRows, card, year, month, configurations }) => {
   const ym = `${year}-${pad(month)}`;
+  const cycle = storedCycle(configurations?.[ym]) || getCycle(card, year, month);
+  if (!cycle) return [];
   const displayEnd = cycleDisplayEnd(cycle);
   const boundaryDays = new Map([
     [ymd(addDays(cycle.start, -1)), 'Dia antes del inicio'],
@@ -434,17 +466,51 @@ export const findBoundaryPurchases = ({ creditRows, card, year, month }) => {
     .filter((g) => normalizeCard(g.tarjeta) === normalizeCard(card))
     .map((g) => {
       const date = parseYmd(g.fecha);
-      return date ? { row: g, date, boundary: boundaryDays.get(ymd(date)), dateCycle: cycleMonthForDate(card, date) } : null;
+      return date ? { row: g, date, boundary: boundaryDays.get(ymd(date)), dateCycle: cycleMonthForDate(card, date, configurations) } : null;
     })
-    .filter((item) => item && (item.boundary || item.row.cicloOverride === ym || (isCardCashback(item.row) && item.dateCycle === ym)))
+    .filter((item) => item && (item.boundary || item.row.cicloOverride === ym || (isCardRefundOrCashback(item.row) && item.dateCycle === ym)))
     .sort((a, b) => a.date.getTime() - b.date.getTime());
 };
 
-export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onRowUpdated }) {
+export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onRowUpdated, onStatementSaved }) {
   const now = new Date();
   const [month, setMonth] = useState(`${now.getFullYear()}-${pad(now.getMonth() + 1)}`);
   const [savingId, setSavingId] = useState(null);
   const [overrideError, setOverrideError] = useState('');
+  const [editingPeriod, setEditingPeriod] = useState(null);
+  const [savingPeriod, setSavingPeriod] = useState(false);
+  const [periodError, setPeriodError] = useState('');
+  const billingByCard = useMemo(() => Object.fromEntries(
+    cards.map((card) => [card.tipo || card.type, card.billingCycles || {}]),
+  ), [cards]);
+
+  const editPeriod = (row, cardId) => {
+    setPeriodError('');
+    setEditingPeriod({
+      cardId,
+      card: row.card,
+      from: row.cycle ? ymd(row.cycle.start) : '',
+      to: row.cycle ? ymd(cycleDisplayEnd(row.cycle)) : '',
+      due: row.cycle ? ymd(row.cycle.due) : '',
+    });
+  };
+
+  const savePeriod = async (event) => {
+    event.preventDefault();
+    if (savingPeriod) return;
+    const { cardId, from, to, due } = editingPeriod;
+    setSavingPeriod(true);
+    setPeriodError('');
+    try {
+      const updated = await api.patch(`/cards/${cardId}/billing-cycles/${month}`, { from, to, due });
+      onStatementSaved?.(updated);
+      setEditingPeriod(null);
+    } catch (error) {
+      setPeriodError(error?.data?.message || 'No se pudieron guardar las fechas del ciclo.');
+    } finally {
+      setSavingPeriod(false);
+    }
+  };
 
   const saveCicloOverride = async (row, value) => {
     setSavingId(row.id);
@@ -490,15 +556,16 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
       cardKeys,
       selectedYear: year,
       selectedMonth: m,
+      billingByCard,
     });
-  }, [rows, creditRows, cardKeys, month]);
+  }, [rows, creditRows, cardKeys, month, billingByCard]);
 
   const boundaryPurchases = useMemo(() => {
     const [year, m] = month.split('-').map(Number);
     if (!year || !m) return [];
-    return cardKeys.flatMap((card) => findBoundaryPurchases({ creditRows, card, year, month: m })
+    return cardKeys.flatMap((card) => findBoundaryPurchases({ creditRows, card, year, month: m, configurations: billingByCard[card] })
       .map((item) => ({ ...item, card })));
-  }, [cardKeys, creditRows, month]);
+  }, [cardKeys, creditRows, month, billingByCard]);
 
   const selectedRows = useMemo(() => {
     const [year, m] = month.split('-').map(Number);
@@ -540,9 +607,11 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
 
   const selectedTotal = selectedRows.reduce(
     (acc, row) => {
-      acc.pen += row.totals.pen;
-      acc.usd += row.totals.usd;
-      acc.usedPen += row.usedPen || row.totals.totalPen || 0;
+      acc.pen += row.charges?.pen || 0;
+      acc.usd += row.charges?.usd || 0;
+      acc.usedPen += row.usedPen || 0;
+      acc.refundPen += row.refunds?.pen || 0;
+      acc.refundUsd += row.refunds?.usd || 0;
       acc.paidPenAmount += row.paidPenAmount || 0;
       acc.paidUsdAmount += row.paidUsdAmount || 0;
       acc.paidPen += row.paidPen || 0;
@@ -555,6 +624,8 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
       pen: 0,
       usd: 0,
       usedPen: 0,
+      refundPen: 0,
+      refundUsd: 0,
       paidPenAmount: 0,
       paidUsdAmount: 0,
       paidPen: 0,
@@ -597,10 +668,11 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
                 type="month"
                 className="mt-1 block rounded-lg border px-3 py-2 text-sm"
                 value={month}
-                onChange={(e) => setMonth(e.target.value)}
+                disabled={savingPeriod}
+                onChange={(e) => { setMonth(e.target.value); setEditingPeriod(null); }}
               />
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-sm">
               <div className="rounded-lg border bg-gray-50 px-3 py-2">
                 <div className="text-gray-500">Por pagar</div>
                 <div className="font-semibold">{fmtPen(selectedTotal.pendingPen)}</div>
@@ -622,6 +694,13 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
                   {fmtUsd(selectedTotal.paidUsdAmount)} | {fmtPen(selectedTotal.paidPenAmount)}
                 </div>
               </div>
+              <div className="rounded-lg border bg-gray-50 px-3 py-2">
+                <div className="text-gray-500">Reem/Cash</div>
+                <div className="font-semibold">{fmtPen(selectedTotal.refundPen + selectedTotal.refundUsd * TIPO_CAMBIO)}</div>
+                <div className="text-xs text-gray-500">
+                  {fmtUsd(selectedTotal.refundUsd)} | {fmtPen(selectedTotal.refundPen)}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -639,28 +718,40 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
                     <th className="p-2">Fecha de pago</th>
                     <th className="p-2 text-right">Usado</th>
                     <th className="p-2 text-right">Pagado</th>
+                    <th className="p-2 text-right">Reem/Cash</th>
                     <th className="p-2 text-right">Por pagar</th>
                     <th className="p-2 text-right">Movs.</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {selectedRows.map((row) => (
+                  {selectedRows.map((row) => {
+                    const cardId = cards.find((card) => (card.tipo || card.type) === row.card)?.id;
+                    return (
                     <tr key={row.card} className="border-t">
                       <td className="p-2 font-semibold">{CARD_LABEL[row.card] || row.card}</td>
                       <td className="p-2">
-                        {row.cycle ? `${ymd(row.cycle.start)} al ${ymd(cycleDisplayEnd(row.cycle))}` : 'Sin ciclo configurado'}
+                        <div>{row.cycle ? `${ymd(row.cycle.start)} al ${ymd(cycleDisplayEnd(row.cycle))}` : 'Sin ciclo configurado'}</div>
+                        {cardId && <button type="button" disabled={savingPeriod} onClick={() => editPeriod(row, cardId)} className="text-xs text-indigo-700 underline">
+                          Editar fechas
+                        </button>}
                       </td>
                       <td className="p-2">{row.cycle ? fmtDate(row.cycle.due) : '-'}</td>
                       <td className="p-2 text-right">
                         <div className="font-semibold">{fmtPen(row.usedPen)}</div>
                         <div className="text-xs text-gray-500">
-                          {fmtUsd(row.totals.usd)} | {fmtPen(row.totals.pen)}
+                          {fmtUsd(row.charges?.usd)} | {fmtPen(row.charges?.pen)}
                         </div>
                       </td>
                       <td className="p-2 text-right">
                         <div className="font-semibold text-emerald-700">{fmtPen(row.paidPen)}</div>
                         <div className="text-xs text-gray-500">
                           {fmtUsd(row.paidUsdAmount)} | {fmtPen(row.paidPenAmount)}
+                        </div>
+                      </td>
+                      <td className="p-2 text-right">
+                        <div className="font-semibold">{fmtPen((row.refunds?.pen || 0) + (row.refunds?.usd || 0) * TIPO_CAMBIO)}</div>
+                        <div className="text-xs text-gray-500">
+                          {fmtUsd(row.refunds?.usd)} | {fmtPen(row.refunds?.pen)}
                         </div>
                       </td>
                       <td className="p-2 text-right">
@@ -671,25 +762,45 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
                       </td>
                       <td className="p-2 text-right">{row.items.length}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                   {selectedRows.length === 0 && (
                     <tr>
-                      <td className="p-3 text-gray-500" colSpan={7}>No hay tarjetas ni consumos de credito.</td>
+                      <td className="p-3 text-gray-500" colSpan={8}>No hay tarjetas ni consumos de credito.</td>
                     </tr>
                   )}
                 </tbody>
               </table>
             </div>
+            {editingPeriod && (
+              <form onSubmit={savePeriod} className="grid gap-2 border-t bg-white p-3 text-sm">
+                <div className="font-semibold">Fechas de {CARD_LABEL[editingPeriod.card] || editingPeriod.card}</div>
+                <div className="flex flex-wrap gap-3">
+                  {[['from', 'Inicio'], ['to', 'Cierre'], ['due', 'Vencimiento']].map(([field, label]) => (
+                    <label key={field} className="grid gap-1">
+                      {label}
+                      <input type="date" required value={editingPeriod[field]} disabled={savingPeriod}
+                        onChange={(event) => setEditingPeriod((current) => ({ ...current, [field]: event.target.value }))}
+                        className="rounded border px-2 py-1" />
+                    </label>
+                  ))}
+                </div>
+                {periodError && <div role="alert" className="text-red-700">{periodError}</div>}
+                <div className="flex gap-3">
+                  <button type="submit" disabled={savingPeriod} className="rounded bg-indigo-700 px-3 py-1 text-white">Guardar fechas</button>
+                  <button type="button" disabled={savingPeriod} onClick={() => setEditingPeriod(null)} className="px-2 text-gray-700">Cancelar</button>
+                </div>
+              </form>
+            )}
           </div>
 
           <details className="rounded-xl border bg-white">
             <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-gray-800">
-              Compras en dias limite y cashback ({boundaryPurchases.length})
+              Compras en días límite, devoluciones y cashback ({boundaryPurchases.length})
             </summary>
             <div className="border-t">
               <p className="px-4 py-2 text-xs text-gray-500">
-                Elige el ciclo de las compras en dias limite y del cashback. "Segun fecha" usa el periodo normal;
-                en IO conserva la distribucion automatica de la deuda.
+                Elige el ciclo de las compras en días límite, devoluciones y cashback. «Según fecha» usa el período normal. En IO conserva la distribución automática de la deuda.
               </p>
               {overrideError && <p className="px-4 pb-2 text-xs text-red-600">{overrideError}</p>}
               <div className="overflow-x-auto">
@@ -705,31 +816,36 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
                     </tr>
                   </thead>
                   <tbody>
-                    {boundaryPurchases.map(({ row, date, boundary, card }) => (
+                    {boundaryPurchases.map(({ row, date, boundary, card }) => {
+                      const isRefund = isCardRefundExpense(row);
+                      const isRefundOrCashback = isCardRefundOrCashback(row);
+                      const amount = isRefundOrCashback ? -Math.abs(Number(row.monto)) : row.monto;
+                      return (
                       <tr key={`${card}-${row.id}`} className="border-t">
                         <td className="p-2">{ymd(date)}</td>
                         <td className="p-2">{CARD_LABEL[card] || card}</td>
-                        <td className="p-2 text-gray-600">{isCardCashback(row) ? 'Cashback' : boundary || 'Movida manualmente'}</td>
-                        <td className="p-2">{row.notas || row.concepto}</td>
+                        <td className="p-2 text-gray-600">{isRefund ? 'Devolución' : isRefundOrCashback ? 'Cashback' : boundary || 'Movida manualmente'}</td>
+                        <td className="p-2">{visibleExpenseDetail(row, isRefund ? '—' : row.concepto)}</td>
                         <td className="p-2 text-right">
-                          {row.moneda === 'USD' ? fmtUsd(row.monto) : fmtPen(row.monto)}
+                          {row.moneda === 'USD' ? fmtUsd(amount) : fmtPen(amount)}
                         </td>
                         <td className="p-2">
                           <select
-                            aria-label={`Facturacion de ${isCardCashback(row) ? 'cashback' : 'la compra'} ${row.id}`}
+                            aria-label={`Facturación del movimiento ${row.id}`}
                             className="rounded border px-2 py-1 text-sm"
                             value={row.cicloOverride || ''}
                             disabled={savingId === row.id || !row.id}
                             onChange={(e) => saveCicloOverride(row, e.target.value)}
                           >
-                            <option value="">Segun fecha</option>
-                            {cycleOptionsForMovement({ card, year: Number(month.slice(0, 4)), month: Number(month.slice(5, 7)), row, boundary }).map((ym) => (
+                            <option value="">Según fecha</option>
+                            {cycleOptionsForMovement({ card, year: Number(month.slice(0, 4)), month: Number(month.slice(5, 7)), row, boundary, configurations: billingByCard[card] }).map((ym) => (
                               <option key={ym} value={ym}>Pago de {monthLabel(ym)}</option>
                             ))}
                           </select>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                     {boundaryPurchases.length === 0 && (
                       <tr><td className="p-3 text-gray-500" colSpan={6}>No hay compras en los dias limite de este ciclo.</td></tr>
                     )}

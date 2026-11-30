@@ -9,7 +9,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as pdfjsLib from 'pdfjs-dist/webpack';
 import { createExpenseWithDuplicateCheck } from '../utils/createExpense';
 import * as XLSX from 'xlsx';
-import ModalGastoCreditoMasivo, { compareBulkExpenses, debitPaymentBody, parseBulkRows, pdfLinesToBulkText, pdfTextItemsToLines, spreadsheetToBulkLines } from './ModalGastoCreditoMasivo';
+import ModalGastoCreditoMasivo, { amexCycleFromPdf, compareBulkExpenses, debitPaymentBody, parseBulkRows, pdfLinesToBulkText, pdfTextItemsToLines, spreadsheetToBulkLines } from './ModalGastoCreditoMasivo';
 
 test('el PDF Amex usa el año del ciclo y elige la tarjeta para comparar el período', async () => {
   const originalFetch = global.fetch;
@@ -74,6 +74,24 @@ test('el ciclo de enero conserva las compras de diciembre en el año anterior', 
     '04Ene 03Ene COMPRA DE ENERO CONSUMO 40.00',
   ]);
   expect(parseBulkRows(text).rows.map(({ body }) => body.fecha)).toEqual(['2026-12-31', '2027-01-03']);
+});
+
+test('extrae las fechas y los cargos individuales del resumen Amex', () => {
+  const lines = [
+    'Estado de Cuenta Tarjeta American Express',
+    'Ciclo de Facturación',
+    '23/10/26 22/11/26',
+    'Fecha límite de pago',
+    '21/12/26',
+    'INTERESES   38.23',
+    'GASTO MENSUAL POR SEGURO DE   DESGRAVAMEN   20.00',
+    'MONTO TOTAL FACTURADO   1,015.33   888.12',
+  ];
+  expect(amexCycleFromPdf(lines)).toEqual({ from: '2026-10-23', to: '2026-11-22', due: '2026-12-21' });
+  expect(parseBulkRows(pdfLinesToBulkText(lines)).rows.map(({ body }) => body)).toMatchObject([
+    { concepto: 'intereses', monto: 38.23, moneda: 'PEN', fecha: '2026-11-22' },
+    { concepto: 'desgravamen', monto: 20, moneda: 'PEN', fecha: '2026-11-22' },
+  ]);
 });
 
 test('concilia una devolución por su código y conserva la revisión si cambia la lista del panel', async () => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { API_URL } from '../api';
+import api, { API_URL } from '../api';
 import CloseX from './CloseX';
 import { createExpenseWithDuplicateCheck, ExpenseDuplicateCancelledError } from '../utils/createExpense';
 import { isCardRefundExpense, visibleExpenseDetail } from '../utils/expenseConcepts';
@@ -14,6 +14,7 @@ const CREDIT_CONCEPTS = [
   'deuda_cuotas',
   'gastos_recurrentes',
   'desgravamen',
+  'intereses',
   'transporte',
   'reinicio',
   'cashback',
@@ -237,14 +238,24 @@ export const spreadsheetToBulkLines = (data, fileName = '', mode = 'credito') =>
 
 const PDF_MONTHS = { ene: 1, feb: 2, mar: 3, abr: 4, may: 5, jun: 6, jul: 7, ago: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12 };
 
-const statementCycleEnd = (lines) => {
-  const heading = lines.findIndex((line) => /\bciclo de facturacion\b/.test(normalizeText(line)));
-  if (heading < 0) return null;
-  const dates = [...lines.slice(heading, heading + 4).join(' ').matchAll(/\b\d{1,2}\/(0?[1-9]|1[0-2])\/(20\d{2}|\d{2})\b/g)];
-  const end = dates[1];
-  if (!end) return null;
-  return { month: Number(end[1]), year: Number(end[2].length === 2 ? `20${end[2]}` : end[2]) };
+const statementDates = (lines, label) => {
+  const heading = lines.findIndex((line) => label.test(normalizeText(line)));
+  if (heading < 0) return [];
+  return [...lines.slice(heading, heading + 4).join(' ').matchAll(/\b(\d{1,2})\/(0?[1-9]|1[0-2])\/(20\d{2}|\d{2})\b/g)]
+    .map(([, day, month, year]) => `${year.length === 2 ? `20${year}` : year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`);
 };
+
+const isAmexPdf = (lines) => lines.some((line) =>
+  /\bestado de cuenta(?: de)? tarjeta american express\b/.test(normalizeText(line)));
+
+export const amexCycleFromPdf = (lines) => {
+  if (!isAmexPdf(lines)) return null;
+  const [from, to] = statementDates(lines, /\bciclo de facturacion\b/);
+  const [due] = statementDates(lines, /\bfecha limite de pago\b/);
+  return from && to && due && from <= to && to < due ? { from, to, due } : null;
+};
+
+const STATEMENT_FEE = /^(intereses|gasto mensual por seguro de desgravamen)\s+([\d,.]+)(?:\s+([\d,.]+))?(?:\s+\[(pen|usd)\])?$/;
 
 const statementDate = (day, monthText, year, cycleEndMonth) => {
   const month = PDF_MONTHS[normalizeText(monthText).slice(0, 3)];
@@ -254,14 +265,25 @@ const statementDate = (day, monthText, year, cycleEndMonth) => {
 
 export const pdfLinesToBulkText = (lines, mode = 'credito') => {
   const allText = lines.join(' ');
-  const cycleEnd = statementCycleEnd(lines);
+  const [, cycleEnd] = statementDates(lines, /\bciclo de facturacion\b/);
+  const [, cycleYear, cycleMonth, cycleDay] = cycleEnd?.match(/^(\d{4})-(\d{2})-(\d{2})$/) || [];
+  const amexCredit = mode === 'credito' && isAmexPdf(lines);
   const shortYear = allText.match(/\b\d{1,2}\/\d{1,2}\/(\d{2})\b/)?.[1];
-  const detectedYear = cycleEnd?.year || allText.match(/\b(20\d{2})\b/)?.[1]
+  const detectedYear = cycleYear || allText.match(/\b(20\d{2})\b/)?.[1]
     || (shortYear ? `20${shortYear}` : new Date().getFullYear());
   let pdfSection = '';
   let inInstallmentPlanDetails = false;
   return lines.flatMap((line) => {
     const normalizedLine = normalizeText(line);
+    const fee = amexCredit && cycleEnd && normalizedLine.match(STATEMENT_FEE);
+    if (fee) {
+      const [, label, first, second, currency] = fee;
+      const concept = label === 'intereses' ? 'intereses' : 'desgravamen';
+      const date = `${cycleDay}/${cycleMonth}/${cycleYear}`;
+      const amounts = second ? [[first, 'PEN'], [second, 'USD']] : [[first, currency?.toUpperCase() || 'PEN']];
+      return amounts.flatMap(([amount, code]) =>
+        toAmount(amount) ? [`${concept} | ${code} | ${toAmount(amount)} | ${date} | ${label}`] : []);
+    }
     if (mode === 'credito' && isInstallmentPlanDetailsHeader(normalizedLine)) {
       inInstallmentPlanDetails = true;
     }
@@ -289,7 +311,7 @@ export const pdfLinesToBulkText = (lines, mode = 'credito') => {
       // El marcador proviene de la columna visual real del PDF y tiene
       // prioridad. El código 840 queda solo como respaldo para PDFs antiguos.
       const currency = bcp[8]?.toUpperCase() || (/\b840\b/.test(middle) ? 'USD' : 'PEN');
-      const date = statementDate(bcp[3], bcp[4], detectedYear, cycleEnd?.month);
+      const date = statementDate(bcp[3], bcp[4], detectedYear, Number(cycleMonth));
       const amount = toAmount(bcp[6]);
       if (!date || !amount) return [];
       const concept = mode === 'debito' ? 'pago_tarjeta' : mode === 'debito_abonos' ? abonoConcept(description) : mode === 'debito_gastos' ? debitExpenseConcept(description) : isRefund ? 'cashback' : classifyExpenseConcept(description);
@@ -306,7 +328,7 @@ export const pdfLinesToBulkText = (lines, mode = 'credito') => {
       if (mode === 'debito' ? !isPayment : mode === 'debito_abonos' ? false : mode === 'debito_gastos' ? pdfSection === 'credits' && !isRefund : (isPayment || (pdfSection === 'credits' && !isRefund))) return [];
       if (mode === 'debito_gastos' && isRefund) return [];
       if (!['debito', 'debito_abonos'].includes(mode) && !['purchases', 'installments'].includes(pdfSection) && !isRefund) return [];
-      const date = statementDate(io[1], io[2], detectedYear, cycleEnd?.month);
+      const date = statementDate(io[1], io[2], detectedYear, Number(cycleMonth));
       const amount = toAmount(io[4]);
       if (!date || !amount) return [];
       const description = io[3].trim();
@@ -377,7 +399,8 @@ export const pdfTextItemsToLines = (textItems) => {
     let line = ordered.map((item) => item.text).join(' ').replace(/\s+/g, ' ').trim();
     const looksLikeTransaction = /^\d{1,2}-?(?:ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|SET|OCT|NOV|DIC)\b/i.test(line)
       || /^\d{1,2}[/-]\d{1,2}[/-](?:\d{2}|20\d{2})\b/.test(line);
-    if (currencyHeaders.length && looksLikeTransaction) {
+    const fee = normalizeText(line).match(STATEMENT_FEE);
+    if (currencyHeaders.length && (looksLikeTransaction || (fee && !fee[3]))) {
       const amountItem = [...ordered].reverse().find((item) => /^[\d,.]+-?$/.test(item.text.trim()));
       if (amountItem) {
         const nearest = [...currencyHeaders].sort((a, b) => Math.abs(a.x - amountItem.x) - Math.abs(b.x - amountItem.x))[0];
@@ -612,6 +635,7 @@ export const compareBulkExpenses = (importedRows, savedRows, card, mode = 'credi
     .sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')) || Number(a.monto || 0) - Number(b.monto || 0));
   const used = new Set();
   const isSavedRefund = (row) => normalizeText(row.concepto) === 'cashback' || isCardRefundExpense(row);
+  const isStatementFee = (concept) => ['intereses', 'desgravamen'].includes(concept);
   const findMatch = (source, maximumDateDifference) => {
     const matchingIndexes = candidates.map((target, candidateIndex) => ({ target, candidateIndex }))
       .filter(({ target, candidateIndex }) => !used.has(candidateIndex)
@@ -623,6 +647,9 @@ export const compareBulkExpenses = (importedRows, savedRows, card, mode = 'credi
         && (mode === 'credito'
           ? (source.concepto === 'cashback') === isSavedRefund(target)
           : source.concepto !== 'cashback' || normalizeText(target.concepto) === 'cashback')
+        && (mode !== 'credito'
+          || (!isStatementFee(source.concepto) && !isStatementFee(normalizeText(target.concepto)))
+          || source.concepto === normalizeText(target.concepto))
         && matchingAmounts(source, target, exchangeRates[source._lineNumber], mode)
         && Math.abs(dayValue(target.fecha) - dayValue(source.fecha)) <= maximumDateDifference)
       .sort((a, b) => (mode === 'debito_gastos'
@@ -683,7 +710,7 @@ export const compareBulkExpenses = (importedRows, savedRows, card, mode = 'credi
 
 const CONCEPT_LABELS = {
   comida: 'Comida', gusto: 'Gusto', inversion: 'Inversión', pago_envios: 'Pago de envíos',
-  deuda_cuotas: 'Deuda en cuotas', gastos_recurrentes: 'Gastos recurrentes', desgravamen: 'Desgravamen',
+  deuda_cuotas: 'Deuda en cuotas', gastos_recurrentes: 'Gastos recurrentes', desgravamen: 'Desgravamen', intereses: 'Intereses',
   transporte: 'Transporte', reinicio: 'Reinicio', cashback: 'Cashback / reembolso',
   itf: 'ITF', retiro_agente: 'Retiro agente', bolsa: 'Bolsa', pago_tarjeta: 'Pago a tarjeta',
 };
@@ -759,7 +786,7 @@ const suggestedPaymentCard = (note, cards) => {
   return matches.length === 1 ? (matches[0].type || matches[0].tipo || matches[0].label || matches[0].name || '') : '';
 };
 
-export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_ROWS, expenseConcepts = [], mode = 'credito', onClose, onSaved }) {
+export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_ROWS, expenseConcepts = [], mode = 'credito', onClose, onSaved, onStatementSaved }) {
   const [cards, setCards] = useState([]);
   const [systemRows, setSystemRows] = useState(null);
   const [loadingSystemRows, setLoadingSystemRows] = useState(true);
@@ -767,6 +794,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
   const [loadingCards, setLoadingCards] = useState(true);
   const [cardSelection, setTarjeta] = useState('');
   const [pdfCreditCard, setPdfCreditCard] = useState('');
+  const [pdfStatement, setPdfStatement] = useState(null);
   const [banco, setBanco] = useState('bcp');
   const [bulkText, setBulkText] = useState('');
   const [saving, setSaving] = useState(false);
@@ -784,6 +812,9 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
     ? cards.find((card) => cardValue(card) === pdfCreditCard)
     : cards[0]);
   const selectedCard = ['debito_gastos', 'debito_abonos'].includes(activeMode) ? banco : tarjeta;
+  const statementCardId = pdfStatement && activeMode === 'credito' && tarjeta === pdfCreditCard
+    ? cards.find((card) => cardValue(card) === tarjeta)?.id
+    : null;
   const currentUser = useMemo(() => {
     try { return JSON.parse(localStorage.getItem('user') || 'null'); } catch { return null; }
   }, []);
@@ -871,8 +902,8 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
         const pdfLines = await extractPdfTextLines(file, pdfPassword);
         const value = pdfLinesToBulkText(pdfLines, activeMode);
         if (!value.trim()) throw new Error(activeMode === 'debito' ? 'No se encontraron pagos a tarjeta en el PDF.' : activeMode === 'debito_abonos' ? 'No se encontraron abonos en el PDF.' : 'No se encontraron gastos en el PDF.');
-        const isAmexStatement = activeMode === 'credito' && pdfLines.some((line) =>
-          /\bestado de cuenta(?: de)? tarjeta american express\b/.test(normalizeText(line)));
+        const isAmexStatement = activeMode === 'credito' && isAmexPdf(pdfLines);
+        setPdfStatement(isAmexStatement ? amexCycleFromPdf(pdfLines) : null);
         setPdfCreditCard(isAmexStatement ? 'bcp_amex' : '');
         if (isAmexStatement) setTarjeta('');
         setBulkText(value);
@@ -887,6 +918,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
       if (!lines) throw new Error(activeMode === 'debito_abonos' ? 'Faltan las columnas Fecha y Abonos/Haber.' : 'Faltan las columnas Fecha y Monto/Importe.');
       if (!lines.length) throw new Error(activeMode === 'debito' ? 'No se encontraron pagos a tarjeta en el archivo.' : activeMode === 'debito_abonos' ? 'No se encontraron abonos en el archivo.' : 'No se encontraron gastos en el archivo.');
       setPdfCreditCard('');
+      setPdfStatement(null);
       setBulkText(lines.join('\n'));
       setFileName(file.name);
       setReviewed({});
@@ -924,6 +956,26 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
     loadFile(event.dataTransfer.files?.[0]);
   };
 
+  const persistStatement = async () => {
+    const updated = await api.patch(`/cards/${statementCardId}/billing-cycles/${pdfStatement.due.slice(0, 7)}`, pdfStatement);
+    onStatementSaved?.(updated);
+  };
+
+  const saveStatementOnly = async () => {
+    if (!statementCardId || saving) return;
+    setSaving(true);
+    setError('');
+    setSuccessMsg('');
+    try {
+      await persistStatement();
+      setSuccessMsg('Fechas del ciclo guardadas.');
+    } catch (saveError) {
+      setError(saveError?.data?.message || 'No se pudieron guardar las fechas del ciclo.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const submitBulk = async (e) => {
     e?.preventDefault?.();
     if (saving) return;
@@ -958,12 +1010,21 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
       .filter((pair) => pair.target && reviewed[`imported-${pair.source._lineNumber}`] !== false)
       .map((pair) => pair.source._lineNumber));
     const rowsToSave = rows.filter((item) => !matchedLines.has(item.lineNumber) && !reviewed[`imported-${item.lineNumber}`]);
-    if (!rowsToSave.length) return setError('No hay gastos pendientes sin marcar para guardar.');
+    if (!rowsToSave.length && !statementCardId) return setError('No hay gastos pendientes sin marcar para guardar.');
     const missingPaymentCard = activeMode === 'debito_gastos' && rowsToSave.find((item) => item.body.concepto === 'pago_tarjeta'
       && !(paymentCards[item.lineNumber] || suggestedPaymentCard(item.body.notas, cards)));
     if (missingPaymentCard) return setError(`Línea ${missingPaymentCard.lineNumber}: selecciona la tarjeta pagada antes de guardar este cargo.`);
 
     setSaving(true);
+    if (statementCardId) {
+      try {
+        await persistStatement();
+      } catch (saveError) {
+        setError(saveError?.data?.message || 'No se pudieron guardar las fechas del ciclo.');
+        setSaving(false);
+        return;
+      }
+    }
     onClose?.();
 
     // Sigue guardando tras cerrar el modal. Cuatro workers reducen bastante el
@@ -985,7 +1046,12 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
               ? item.body.concepto === 'pago_tarjeta'
                 ? { ...debitPaymentBody(item.body), metodoPago: 'debito', tarjeta: banco, tarjetaPago: paymentCards[item.lineNumber] || suggestedPaymentCard(item.body.notas, cards) }
                 : { ...item.body, metodoPago: 'debito', tarjeta: banco }
-              : { ...item.body, concepto: item.body.concepto === 'cashback' ? 'cashback' : (conceptOverrides[item.lineNumber] || item.body.concepto), tarjeta };
+              : {
+                ...item.body,
+                concepto: item.body.concepto === 'cashback' ? 'cashback' : (conceptOverrides[item.lineNumber] || item.body.concepto),
+                tarjeta,
+                ...(statementCardId ? { cicloOverride: pdfStatement.due.slice(0, 7) } : {}),
+              };
           try {
             const row = await createExpenseWithDuplicateCheck(body, { userId, notify: false });
             if (row) created.push(row);
@@ -1176,6 +1242,17 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
             </div>
           )}
 
+          {statementCardId && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 p-3 text-sm">
+              <div>
+                <div className="font-semibold">Período · {pdfStatement.from} al {pdfStatement.to}</div>
+                <div>Vence el {pdfStatement.due}</div>
+              </div>
+              <button type="button" onClick={saveStatementOnly} disabled={saving} className="rounded border border-indigo-300 px-3 py-2 text-indigo-800 disabled:opacity-60">
+                Guardar solo fechas
+              </button>
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" className="px-4 py-2 rounded bg-gray-200 text-gray-800 hover:bg-gray-300" onClick={onClose}>
               Cancelar

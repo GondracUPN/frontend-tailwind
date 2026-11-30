@@ -362,6 +362,37 @@ test('separa todos los accesorios del inventario y los muestra tengan o no foto'
   expect(screen.getAllByText('Accesorio')).toHaveLength(2);
 });
 
+test('Valor cambia a costo y ganancia del stock restante al seleccionar Accesorios', async () => {
+  const lot = (id, stockInicial, stockActual, valor, ficha, fields = {}) => ({
+    producto: { id, tipo: 'accesorios', stockInicial, stockActual, valor, detalle: { modelo: `Accesorio ${id}` }, ...fields },
+    ficha,
+  });
+  api.get.mockResolvedValue([
+    { ...entry, producto: { ...entry.producto, valor: { costoTotal: 1000 } } },
+    lot(501, 4, 2, { costoTotal: 120 }, null, {
+      referenciaId: 1,
+      referencia: { precioMinimoSoles: '45.00', precioPublicadoSoles: '55.00' },
+    }),
+    lot(502, 5, 3, { monedaCompra: 'PEN', valorProducto: 50, costoEnvio: 10 }, { primerPrecioSoles: 22 }, { soloInventario: true }),
+    lot(503, 1, 1, { costoTotal: 10 }, null),
+    lot(504, 2, 0, { costoTotal: 80 }, { primerPrecioSoles: 100 }),
+    lot(505, 2, 2, { costoTotal: 80 }, { primerPrecioSoles: 100 }, { archivadoAt: '2026-11-01' }),
+  ]);
+
+  render(<Inventario setVista={jest.fn()} />);
+  await screen.findByText('MS-42');
+  const costs = screen.getByLabelText('Costos de inventario');
+  expect(costs).toHaveTextContent('S/ 1,000.00');
+  expect(screen.getByText('Mínimo').parentElement).toHaveTextContent('S/ 1,200.00');
+  expect(screen.getByText('Máximo').parentElement).toHaveTextContent('S/ 1,300.00');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Accesorios' }));
+  expect(costs).toHaveTextContent('S/ 106.00');
+  expect(screen.getByText('Ganancia mínima').parentElement).toHaveTextContent('S/ 60.00');
+  expect(screen.getByText('Ganancia máxima').parentElement).toHaveTextContent('S/ 80.00');
+  expect(screen.getByText('Unidades sin estimación de ganancia (1)')).toBeInTheDocument();
+});
+
 test('alta simple en soles con envío y compatibilidad libre, sin catálogo Apple ni campos de producto', async () => {
   api.get.mockResolvedValue([entry]); api.post.mockResolvedValue({ id: 503 }); api.patch.mockResolvedValue({ enAlmacen: true });
   render(<Inventario setVista={jest.fn()} />);

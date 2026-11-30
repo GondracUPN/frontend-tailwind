@@ -1078,9 +1078,41 @@ export default function Inventario({ setVista }) {
     sinMarketplace: inventoryEntries.filter((entry) => entry?.ficha?.enAlmacen && entry.ficha?.fotosTomadas && !entry.ficha?.marketplaceSubido).length,
   }), [inventoryEntries]);
 
+  const showingAccessories = filter === 'accesorios';
   const inventoryValues = useMemo(() => entries.reduce((totals, entry) => {
+    const { producto, ficha } = entry;
+    const isAccessory = text(producto?.tipo).toLowerCase() === 'accesorios';
+    if (isAccessory !== showingAccessories) return totals;
+
+    if (isAccessory) {
+      const stock = Number(producto.stockActual || 0);
+      if (!(stock > 0) || producto.archivadoAt || producto.cierreMotivo) return totals;
+      totals.accessoryUnits += stock;
+      const unitCost = accessoryUnitCost(producto);
+      if (unitCost == null || !Number.isFinite(unitCost)) {
+        totals.unitsWithoutCost += stock;
+        totals.unitsWithoutProfit += stock;
+        return totals;
+      }
+      totals.costSoles += unitCost * stock;
+      totals.costUsd += unitCost * stock / INVENTARIO_TIPO_CAMBIO;
+      const prices = [
+        producto.referencia?.precioMinimoSoles ?? ficha?.ultimoPrecioSoles,
+        producto.referencia?.precioPublicadoSoles ?? ficha?.primerPrecioSoles,
+      ]
+        .filter((price) => price != null && price !== '')
+        .map(Number)
+        .filter(Number.isFinite);
+      if (!prices.length) {
+        totals.unitsWithoutProfit += stock;
+        return totals;
+      }
+      totals.minimumSoles += (Math.min(...prices) - unitCost) * stock;
+      totals.maximumSoles += (Math.max(...prices) - unitCost) * stock;
+      return totals;
+    }
+
     const valor = entry?.producto?.valor || {};
-    if (String(entry?.producto?.tipo || '').toLowerCase() === 'accesorios') return totals;
     const fallbackCost = Number(valor.valorSoles || 0) + Number(valor.costoEnvio || 0);
     const totalPurchaseCost = Number(valor.costoTotalProrrateado ?? valor.costoTotal ?? fallbackCost) || 0;
     const costSoles = totalPurchaseCost;
@@ -1094,7 +1126,12 @@ export default function Inventario({ setVista }) {
     costUsd: 0,
     minimumSoles: 0,
     maximumSoles: 0,
-  }), [entries]);
+    accessoryUnits: 0,
+    unitsWithoutCost: 0,
+    unitsWithoutProfit: 0,
+  }), [entries, showingAccessories]);
+  const accessoryCostPending = inventoryValues.unitsWithoutCost > 0 && inventoryValues.unitsWithoutCost === inventoryValues.accessoryUnits;
+  const accessoryProfitPending = inventoryValues.unitsWithoutProfit > 0 && inventoryValues.unitsWithoutProfit === inventoryValues.accessoryUnits;
 
   // Serie o IMEI de productos que ya no están disponibles (vendidos): se buscan en el servidor.
   const [fueraDeInventario, setFueraDeInventario] = useState([]);
@@ -1299,12 +1336,18 @@ export default function Inventario({ setVista }) {
             </div>
             <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
               <div aria-label="Costos de inventario" className={`border-b border-slate-100 pb-3 font-semibold leading-6 text-slate-950 transition sm:border-b-0 sm:border-r sm:pb-0 sm:pr-4 ${showInventoryCosts ? '' : 'select-none blur-sm'}`}>
-                <div className="whitespace-nowrap text-base">{formatInventoryUsd(inventoryValues.costUsd)}</div>
-                <div className="whitespace-nowrap text-base">{formatInventorySoles(inventoryValues.costSoles)}</div>
+                {accessoryCostPending ? <div className="text-sm">Costo pendiente</div> : (
+                  <>
+                    <div className="whitespace-nowrap text-base">{formatInventoryUsd(inventoryValues.costUsd)}</div>
+                    <div className="whitespace-nowrap text-base">{formatInventorySoles(inventoryValues.costSoles)}</div>
+                  </>
+                )}
+                {inventoryValues.unitsWithoutCost > 0 && <div className="text-xs font-normal text-slate-500">Unidades sin costo registrado ({inventoryValues.unitsWithoutCost})</div>}
               </div>
               <div className="space-y-1 text-xs leading-5">
-                <div className="flex justify-between gap-3 text-emerald-700"><span>Mínimo</span><strong className="whitespace-nowrap text-sm">{formatInventorySoles(inventoryValues.minimumSoles)}</strong></div>
-                <div className="flex justify-between gap-3 text-blue-700"><span>Máximo</span><strong className="whitespace-nowrap text-sm">{formatInventorySoles(inventoryValues.maximumSoles)}</strong></div>
+                <div className="flex justify-between gap-3 text-emerald-700"><span>{showingAccessories ? 'Ganancia mínima' : 'Mínimo'}</span><strong className="whitespace-nowrap text-sm">{accessoryProfitPending ? 'Pendiente' : formatInventorySoles(inventoryValues.minimumSoles)}</strong></div>
+                <div className="flex justify-between gap-3 text-blue-700"><span>{showingAccessories ? 'Ganancia máxima' : 'Máximo'}</span><strong className="whitespace-nowrap text-sm">{accessoryProfitPending ? 'Pendiente' : formatInventorySoles(inventoryValues.maximumSoles)}</strong></div>
+                {inventoryValues.unitsWithoutProfit > 0 && <div className="text-slate-500">Unidades sin estimación de ganancia ({inventoryValues.unitsWithoutProfit})</div>}
               </div>
             </div>
           </div>

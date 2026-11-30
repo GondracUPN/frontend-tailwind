@@ -1,6 +1,95 @@
-import { buildAllocatedCycles, cycleOptionsForMovement, findBoundaryPurchases } from './ModalCiclosTarjeta';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import api from '../api';
+import ModalCiclosTarjeta, { buildAllocatedCycles, cycleOptionsForMovement, findBoundaryPurchases } from './ModalCiclosTarjeta';
 
 describe('ModalCiclosTarjeta', () => {
+  it('calcula cargos y pagos a partir del registro aunque el ciclo conserve importes antiguos de un PDF', () => {
+    const card = 'bcp_amex';
+    const statement = { from: '2026-10-23', to: '2026-11-22', due: '2026-12-21', billedPen: 1015.33, billedUsd: 888.12 };
+    const creditRows = [
+      { id: 1, metodoPago: 'credito', tarjeta: card, concepto: 'inversion', fecha: '2026-10-15', moneda: 'USD', monto: '282.95' },
+      { id: 2, metodoPago: 'credito', tarjeta: card, concepto: 'inversion', fecha: '2026-11-05', moneda: 'USD', monto: '500.00' },
+      { id: 3, metodoPago: 'credito', tarjeta: card, concepto: 'inversion', fecha: '2026-11-21', moneda: 'USD', monto: '600.00', cicloOverride: '2027-01' },
+    ];
+    const payment = { metodoPago: 'debito', concepto: 'pago_tarjeta', tarjetaPago: card };
+    const rows = [...creditRows,
+      { ...payment, fecha: '2026-11-20', moneda: 'USD', monto: '282.95' },
+      { ...payment, fecha: '2026-11-24', moneda: 'PEN', monto: '2119.53', montoUsdAplicado: '606.10', tasaUsdPen: '3.4970' },
+      { ...payment, fecha: '2026-11-27', moneda: 'USD', monto: '282.02' },
+      { ...payment, fecha: '2026-11-27', moneda: 'PEN', monto: '1015.33', pagoObjetivo: 'PEN' },
+    ];
+    const cycles = buildAllocatedCycles({
+      rows, creditRows, cardKeys: [card], selectedYear: 2026, selectedMonth: 12, billingByCard: { [card]: { '2026-12': statement } },
+    });
+    expect(cycles.get(`${card}:2026-12`)).toMatchObject({
+      totals: { pen: 0, usd: 500 }, paidPenAmount: 0, paidUsdAmount: 500, pendingPen: 0,
+    });
+    expect(cycles.get(`${card}:2026-11`).paidUsdAmount).toBe(282.95);
+    expect(cycles.get(`${card}:2027-01`).pendingUsdAmount).toBe(211.88);
+  });
+
+  it('descuenta un reembolso en soles de IO y conserva el excedente para el siguiente ciclo', () => {
+    const card = 'io';
+    const credit = { metodoPago: 'credito', moneda: 'PEN', tarjeta: card };
+    const rows = [
+      { ...credit, id: 1, concepto: 'gusto', fecha: '2026-03-01', monto: '30.00' },
+      { ...credit, id: 2, concepto: 'ingreso', fecha: '2026-03-02', monto: '50.00', notas: '__REFUND__:2:13' },
+      { ...credit, id: 3, concepto: 'gusto', fecha: '2026-03-27', monto: '40.00' },
+    ];
+    const cycles = buildAllocatedCycles({ rows, creditRows: rows, cardKeys: [card], selectedYear: 2026, selectedMonth: 4 });
+    expect(cycles.get('io:2026-04')).toMatchObject({ totals: { pen: -20, usd: 0 }, pendingPenAmount: 0, paidPenAmount: 0 });
+    expect(cycles.get('io:2026-05')).toMatchObject({ totals: { pen: 40, usd: 0 }, pendingPenAmount: 20, paidPenAmount: 0 });
+  });
+
+  it('permite editar inicio, cierre y vencimiento del mes de una tarjeta', async () => {
+    const onStatementSaved = jest.fn();
+    const response = { id: 7, billingCycles: {} };
+    const patch = jest.spyOn(api, 'patch').mockResolvedValue(response);
+    try {
+      render(<ModalCiclosTarjeta cards={[{ id: 7, tipo: 'bcp_amex' }]} onStatementSaved={onStatementSaved} />);
+      fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-12' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Editar fechas' }));
+      fireEvent.change(screen.getByLabelText('Inicio'), { target: { value: '2026-10-23' } });
+      fireEvent.change(screen.getByLabelText('Cierre'), { target: { value: '2026-11-22' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar fechas' }));
+      await waitFor(() => expect(onStatementSaved).toHaveBeenCalledWith(response));
+      expect(patch).toHaveBeenCalledWith('/cards/7/billing-cycles/2026-12', {
+        from: '2026-10-23', to: '2026-11-22', due: '2026-12-21',
+      });
+    } finally {
+      patch.mockRestore();
+    }
+  });
+
+  it('resta las devoluciones de reclamos Amex registradas como ingresos positivos', () => {
+    const card = 'bcp_amex';
+    const credit = { metodoPago: 'credito', moneda: 'USD', tarjeta: card };
+    const refunds = ['606.99', '460.00', '204.99', '320.00'].map((monto, index) => ({
+      ...credit,
+      id: index + 2,
+      concepto: 'ingreso',
+      monto,
+      fecha: '2026-11-10',
+      notas: `__REFUND__:2:${index + 13}`,
+    }));
+    const creditRows = [
+      { ...credit, id: 1, concepto: 'inversion', monto: '2783.04', fecha: '2026-11-04' },
+      ...refunds,
+    ];
+    const rows = [
+      ...creditRows,
+      { id: 6, concepto: 'pago_tarjeta', metodoPago: 'debito', tarjetaPago: card, moneda: 'USD', monto: '1189.43', fecha: '2026-11-27' },
+    ];
+    const cycles = buildAllocatedCycles({ rows, creditRows, cardKeys: [card], selectedYear: 2026, selectedMonth: 12 });
+    const december = cycles.get(`${card}:2026-12`);
+
+    expect(december.totals.usd).toBe(1191.06);
+    expect(december.paidUsdAmount).toBe(1189.43);
+    expect(december.pendingUsdAmount).toBe(1.63);
+    expect(december.items.slice(1).map(({ monto }) => monto)).toEqual([-606.99, -460, -204.99, -320]);
+    expect(refunds[0].monto).toBe('606.99');
+  });
+
   it('aplica la devolucion al ciclo correspondiente a su propia fecha', () => {
     const rows = [
       {
@@ -44,7 +133,9 @@ describe('ModalCiclosTarjeta', () => {
 
     // El ciclo de abril abarca 2026-02-26 a 2026-03-25: 80 - 30 = USD 50.
     expect(refundCycle.totals.usd).toBe(50);
-    expect(refundCycle.usedPen).toBe(185);
+    expect(refundCycle.usedPen).toBe(296);
+    expect(refundCycle.charges.usd).toBe(80);
+    expect(refundCycle.refunds.usd).toBe(30);
     expect(refundCycle.pendingUsdAmount).toBe(50);
     // La devolucion cuenta como movimiento del ciclo, junto con el consumo.
     expect(refundCycle.items).toHaveLength(2);
@@ -88,7 +179,8 @@ describe('ModalCiclosTarjeta', () => {
     const dateCycle = cycles.get('io:2026-04');
 
     expect(previousCycle.totals.usd).toBe(100);
-    expect(previousCycle.paidUsdAmount).toBe(30);
+    expect(previousCycle.paidUsdAmount).toBe(0);
+    expect(previousCycle.refunds.usd).toBe(30);
     expect(previousCycle.pendingUsdAmount).toBe(70);
     expect(dateCycle.totals.usd).toBe(0);
     expect(dateCycle.items).toHaveLength(0);
