@@ -9,25 +9,31 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as pdfjsLib from 'pdfjs-dist/webpack';
 import { createExpenseWithDuplicateCheck } from '../utils/createExpense';
 import * as XLSX from 'xlsx';
-import ModalGastoCreditoMasivo, { amexCycleFromPdf, compareBulkExpenses, debitPaymentBody, parseBulkRows, pdfLinesToBulkText, pdfTextItemsToLines, spreadsheetToBulkLines } from './ModalGastoCreditoMasivo';
+import ModalGastoCreditoMasivo, { bcpCycleFromPdf, compareBulkExpenses, debitPaymentBody, parseBulkRows, pdfLinesToBulkText, pdfTextItemsToLines, spreadsheetToBulkLines } from './ModalGastoCreditoMasivo';
 
-test('el PDF Amex usa el año del ciclo y elige la tarjeta para comparar el período', async () => {
+test.each([
+  ['American Express', 'bcp_amex', 'BCP Amex'],
+  ['VISA', 'bcp_visa', 'BCP Visa'],
+])('el PDF BCP %s usa el año del ciclo y elige la tarjeta para comparar el período', async (title, cardType, cardLabel) => {
   const originalFetch = global.fetch;
   pdfjsLib.getDocument.mockReturnValue({ promise: Promise.resolve({
     numPages: 1,
     getPage: async () => ({ getTextContent: async () => ({
       items: [
-        'Estado de Cuenta Tarjeta American Express',
+        `Estado de Cuenta Tarjeta ${title}`,
         'Ciclo de Facturación',
-        '23/10/26 22/11/26',
+        '30/10/26 22/11/26',
+        'Fecha límite de pago',
+        '21/12/26',
         '30Oct 29Oct PRIMERA COMPRA CONSUMO 45.00',
         '31Oct 30Oct SEGUNDA COMPRA CONSUMO 45.00',
         '06Nov 05Nov TERCERA COMPRA CONSUMO 62.00',
+        'MONTO TOTAL FACTURADO 1,015.33 888.12',
         'Información vigente en 2027',
       ].map((str, index) => ({ str, transform: [1, 0, 0, 1, 45, 560 - index * 10] })),
     }) }),
   }) });
-  const creditExpense = { metodoPago: 'credito', tarjeta: 'bcp_amex', moneda: 'PEN', monto: 45, concepto: 'gusto' };
+  const creditExpense = { metodoPago: 'credito', tarjeta: cardType, moneda: 'PEN', monto: 45, concepto: 'gusto' };
   const saved = [
     { ...creditExpense, id: 1, fecha: '2026-10-30', notas: 'Compra conciliada' },
     { ...creditExpense, id: 2, fecha: '2026-11-03', monto: 75, notas: 'Gasto sin movimiento en el PDF' },
@@ -38,20 +44,22 @@ test('el PDF Amex usa el año del ciclo y elige la tarjeta para comparar el per�
   ];
   global.fetch = jest.fn(async (url) => ({
     ok: true,
-    json: async () => String(url).includes('/cards') ? [{ tipo: 'io', label: 'iO' }, { tipo: 'bcp_amex', label: 'BCP Amex' }] : saved,
+    json: async () => String(url).includes('/cards') ? [{ tipo: 'io', label: 'iO' }, { tipo: cardType, label: cardLabel }] : saved,
   }));
   try {
     const { container } = render(<ModalGastoCreditoMasivo userId={1} onClose={jest.fn()} onSaved={jest.fn()} />);
-    await screen.findByRole('option', { name: 'BCP Amex' });
+    await screen.findByRole('option', { name: cardLabel });
     expect(screen.getByLabelText('Tarjeta para todas las líneas')).toHaveValue('io');
     fireEvent.change(screen.getByPlaceholderText('Solo si el PDF está protegido'), { target: { value: 'clave-de-prueba' } });
     const pdfFile = new File(['pdf'], 'estado.pdf', { type: 'application/pdf' });
     Object.defineProperty(pdfFile, 'arrayBuffer', { value: async () => new ArrayBuffer(1) });
     fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [pdfFile] } });
     expect(await screen.findByText('Movimientos en el sistema (3)')).toBeInTheDocument();
-    expect(screen.getByLabelText('Tarjeta para todas las líneas')).toHaveValue('bcp_amex');
+    expect(screen.getByLabelText('Tarjeta para todas las líneas')).toHaveValue(cardType);
     expect(pdfjsLib.getDocument).toHaveBeenCalledWith(expect.objectContaining({ password: 'clave-de-prueba' }));
-    expect(screen.getByText(/Periodo detectado: 2026-10-29 al 2026-11-05 · Coinciden por fecha y monto: 2\/3/)).toBeInTheDocument();
+    expect(screen.getByText('Ciclo de facturación del PDF · 2026-10-30 al 2026-11-22')).toBeInTheDocument();
+    expect(screen.getByText('Vence el 2026-12-21')).toBeInTheDocument();
+    expect(screen.getByText(/Fechas de los movimientos: 2026-10-29 al 2026-11-05 · Coinciden por fecha y monto: 2\/3/)).toBeInTheDocument();
     expect(screen.getByText('Compra conciliada').closest('tr')).toHaveTextContent('SEGUNDA COMPRA');
     expect(screen.getByText('Compra registrada al día siguiente').closest('tr')).toHaveTextContent('TERCERA COMPRA');
     const systemOnlyRow = screen.getByText('Gasto sin movimiento en el PDF').closest('tr');
@@ -76,9 +84,9 @@ test('el ciclo de enero conserva las compras de diciembre en el año anterior', 
   expect(parseBulkRows(text).rows.map(({ body }) => body.fecha)).toEqual(['2026-12-31', '2027-01-03']);
 });
 
-test('extrae las fechas y los cargos individuales del resumen Amex', () => {
+test.each(['American Express', 'VISA'])('extrae las fechas y los cargos individuales del resumen BCP %s', (title) => {
   const lines = [
-    'Estado de Cuenta Tarjeta American Express',
+    `Estado de Cuenta Tarjeta ${title}`,
     'Ciclo de Facturación',
     '23/10/26 22/11/26',
     'Fecha límite de pago',
@@ -87,7 +95,7 @@ test('extrae las fechas y los cargos individuales del resumen Amex', () => {
     'GASTO MENSUAL POR SEGURO DE   DESGRAVAMEN   20.00',
     'MONTO TOTAL FACTURADO   1,015.33   888.12',
   ];
-  expect(amexCycleFromPdf(lines)).toEqual({ from: '2026-10-23', to: '2026-11-22', due: '2026-12-21' });
+  expect(bcpCycleFromPdf(lines)).toEqual({ from: '2026-10-23', to: '2026-11-22', due: '2026-12-21' });
   expect(parseBulkRows(pdfLinesToBulkText(lines)).rows.map(({ body }) => body)).toMatchObject([
     { concepto: 'intereses', monto: 38.23, moneda: 'PEN', fecha: '2026-11-22' },
     { concepto: 'desgravamen', monto: 20, moneda: 'PEN', fecha: '2026-11-22' },

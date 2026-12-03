@@ -223,6 +223,43 @@ Monto transferido al cambio:\t**S/ 1774.24**`;
   });
 });
 
+
+const ioCardReceipt = `io logo	
+Menos banco,
+
+más tú.
+payment
+Hola, Walter Gonzalo
+
+Pagaste con éxito tu
+Tarjeta iO
+
+Detalle del pago
+Fecha:
+
+Martes, 10 de noviembre del 2026
+
+Hora:
+
+11:47 a.m.
+
+Soles
+
+Pago exitoso
+
+info
+Se realizó el pago:
+
+S/957.90
+
+Tarjeta de débito:
+
+****5361
+
+Código de operación:
+
+e5e43b86-fed3-4db1-a8f0-00b0ba1e43e3`;
+
 const bbvaOwnCardReceipt = `Hola
 Has realizado con éxito la operación:
 
@@ -266,6 +303,17 @@ Número de tarjeta
 Recuerda que, por ningún medio de comunicación ni por ningún motivo, te pediremos tus datos confidenciales, tales como clave de cajero, clave de Token digital o contraseña de la Banca por Internet y App BBVA.
 El equipo BBVA`;
 
+test('reconoce el pago de Tarjeta iO como pago desde BCP', () => {
+  expect(parseBankOperation(ioCardReceipt)).toEqual({
+    ok: true,
+    operation: {
+      kind: 'card_payment', amount: 957.9, currency: 'PEN', chargedAmount: 957.9, chargedCurrency: 'PEN',
+      exchangeRate: null, date: '2026-11-10', cardType: 'io', productName: 'Tarjeta iO', cardLast4: '',
+      sourceBank: 'bcp', sourceLast4: '5361', operationNumber: 'e5e43b86-fed3-4db1-a8f0-00b0ba1e43e3',
+    },
+  });
+});
+
 test('reconoce el pago a tarjeta BBVA con salida desde BCP', () => {
   expect(parseBankOperation(bbvaOwnCardReceipt)).toEqual({
     ok: true,
@@ -281,4 +329,10 @@ test('separa constancias consecutivas de Interbank y BBVA', () => {
   const result = parseBankOperations(`${interbankReceipt('0524863', '96.50', 'US$', 'Dólares')}\n\n${bbvaOwnCardReceipt}`);
   expect(result.errors).toEqual([]);
   expect(result.operations.map((op) => [op.cardType, op.sourceBank])).toEqual([['interbank', 'interbank'], ['bbva', 'bcp']]);
+});
+
+test('separa correos iO y BBVA pegados sin separador', () => {
+  const result = parseBankOperations(ioCardReceipt + '\n\n' + bbvaOwnCardReceipt);
+  expect(result.errors).toEqual([]);
+  expect(result.operations.map((op) => [op.cardType, op.amount])).toEqual([['io', 957.9], ['bbva', 60.96]]);
 });

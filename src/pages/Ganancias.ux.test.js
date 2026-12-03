@@ -78,3 +78,37 @@ test('integra accesorios y costo vendido en la tabla, por tipo y por vendedor', 
   fireEvent.change(screen.getAllByLabelText('Mes', { exact: true })[0], { target: { value: '2' } });
   expect(screen.queryByText('Accesorios (5)')).not.toBeInTheDocument();
 });
+
+test('muestra el margen del accesorio incluido y conserva el total de una venta compartida', async () => {
+  const year = new Date().getFullYear();
+  api.get.mockResolvedValue([{
+    id: 1, productoId: 10, vendedor: 'ambos', fechaVenta: year + '-02-12',
+    precioVenta: 1650, ganancia: 550, tipoCambio: 4,
+    tipoCambioGonzalo: 3.8, tipoCambioRenato: 4.2,
+    producto: { id: 10, tipo: 'macbook', detalle: { modelo: 'MacBook Air' }, valor: { valorProducto: 250, valorDec: 200, costoTotal: 1000 } },
+    distribucionStock: [{ productoId: 10, costoUnitario: 1000 }, { productoId: 20, nombre: 'Cable USB-C', costoUnitario: 100 }],
+    desgloseAccesorios: [
+      { productoId: 10, cantidad: 1, ingreso: 1500, costo: 1000, ganancia: 500 },
+      { productoId: 20, nombre: 'Cable USB-C', cantidad: 1, ingreso: 150, costo: 100, ganancia: 50 },
+    ],
+  }]);
+  render(<Ganancias setVista={jest.fn()} />);
+  const [gonzalo, renato] = await screen.findAllByRole('region', { name: /Ventas del vendedor/ });
+  const amounts = (row) => within(row).getAllByRole('cell').slice(1, 5).map((cell) => cell.textContent);
+  const accessories = within(gonzalo).getByRole('row', { name: /Accesorios \(1\)/ });
+  expect(amounts(accessories)).toEqual(['S/ 50.00', '—', 'S/ 75.00', 'S/ 25.00']);
+  expect(amounts(within(gonzalo).getByRole('row', { name: /MacBook/i }))).toEqual(['S/ 475.00', '--', 'S/ 750.00', 'S/ 275.00']);
+  expect(amounts(within(renato).getByRole('row', { name: /MacBook/i }))).toEqual(['S/ 525.00', '--', 'S/ 750.00', 'S/ 225.00']);
+  expect(screen.getByText('S/ 1,650.00')).toBeVisible();
+  expect(screen.getByText('S/ 550.00')).toBeVisible();
+  fireEvent.click(within(accessories).getByRole('button', { name: 'Ver ventas' }));
+  const panel = screen.getByRole('region', { name: 'Ventas de accesorios de Gonzalo' });
+  expect(within(panel).getByText('Cable USB-C')).toBeVisible();
+  expect(within(panel).getByText(/Incluido con .*Ganancia S\/ 25.00/)).toBeVisible();
+  expect(within(panel).queryByRole('button', { name: 'Editar' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Calcular Sunat' })[0]);
+  const sunat = screen.getByRole('columnheader', { name: 'DEC ($)' }).closest('table');
+  const sunatAccessories = within(sunat).getByRole('row', { name: /Accesorios \(1\)/ });
+  expect(within(sunatAccessories).getAllByRole('cell').slice(4, 7).map((cell) => cell.textContent))
+    .toEqual(['S/ 75.00', 'S/ 50.00', 'S/ 25.00']);
+});

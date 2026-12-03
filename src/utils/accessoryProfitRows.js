@@ -1,8 +1,23 @@
+export function includedAccessorySales(sale) {
+  return (sale.desgloseAccesorios || []).filter((item) => item.nombre && Number(item.productoId) !== Number(sale.productoId))
+    .map((item) => ({
+      id: `${sale.id}-${item.productoId}`,
+      equipo: sale.producto,
+      nombre: item.nombre,
+      cantidad: item.cantidad,
+      fechaVenta: sale.fechaVenta,
+      precioVenta: item.ingreso,
+      costoVendido: item.costo,
+      costoPendiente: item.ganancia == null,
+      __share: sale.__share,
+    }));
+}
+
 // Agrega únicamente las salidas del rango; nunca el costo completo del inventario.
 export function accessoryProfitRows(sales, nameForProduct) {
   const groups = new Map();
   for (const sale of sales) {
-    const name = nameForProduct(sale.producto) || 'Accesorio';
+    const name = sale.nombre || nameForProduct(sale.producto) || 'Accesorio';
     if (!groups.has(name)) groups.set(name, { id: `accessory-${name}`, name, units: 0, cost: 0, revenue: 0, sales: [], pendingCount: 0 });
     const group = groups.get(name);
     const share = Number(sale.__share ?? 1);

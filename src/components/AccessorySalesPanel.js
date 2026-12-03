@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { formatDisplayMoney } from './ui/VisualUI';
+import { formatProfitProductName } from '../utils/productName';
 
 const dateLabel = (value) => {
   const parts = String(value || '').slice(0, 10).split('-');
@@ -41,12 +42,12 @@ export default function AccessorySalesPanel({ id, seller, period, groups, onEdit
                   return <li key={sale.id} className="px-4 py-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="text-sm text-slate-700"><p>{dateLabel(sale.fechaVenta)}</p><p className="mt-1 text-xs text-slate-500">{units} {units === 1 ? 'unidad' : 'unidades'}{sale.cantidadDevuelta > 0 ? ` · ${sale.cantidadDevuelta} devuelta(s)` : ''}{Number(sale.__share ?? 1) !== 1 ? ' · 50% compartido' : ''}</p></div>
-                      <p className="shrink-0 text-sm font-semibold tabular-nums text-slate-900">{formatDisplayMoney(revenue)}</p>
+                      <p className="shrink-0 text-sm font-semibold tabular-nums text-slate-900">{sale.equipo && sale.precioVenta == null ? 'Pendiente' : formatDisplayMoney(revenue)}</p>
                     </div>
-                    <div className="mt-3 flex flex-wrap gap-2">
+                    {sale.equipo ? <p className="mt-2 text-xs text-slate-600">Incluido con {formatProfitProductName(sale.equipo)} · Ganancia {sale.costoPendiente ? 'pendiente' : formatDisplayMoney(revenue - Number(sale.costoVendido) * Number(sale.__share ?? 1))}</p> : <div className="mt-3 flex flex-wrap gap-2">
                       <button type="button" onClick={() => onEdit(sale)} className="min-h-[40px] rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700">Editar</button>
                       <button type="button" onClick={() => onResolve(sale)} className="min-h-[40px] rounded-lg px-3 text-xs font-medium text-rose-700 hover:bg-rose-50">Devolver / corregir</button>
-                    </div>
+                    </div>}
                   </li>;
                 })}
               </ul>

@@ -129,6 +129,28 @@ export function parseBankOperation(input) {
     };
   }
 
+  // Pago de la Tarjeta iO desde la app iO: el dinero sale siempre de BCP.
+  if (normalized.includes('pagaste con exito tu') && normalized.includes('tarjeta io')) {
+    const amountMatch = text.match(/Se\s+realiz[oó]\s+el\s+pago\s*:?\s*(S\/|US\$|USD|\$)\s*([\d.,]+)/i);
+    const amount = parseBankAmount(amountMatch?.[2]);
+    const currency = /^S\/$/i.test(amountMatch?.[1] || '') ? 'PEN' : 'USD';
+    const date = parseSpanishDate(text.match(/Fecha\s*:?\s*([^\n]+(?:\n\s*[^\n]+)?)/i)?.[1] || text);
+    const sourceLast4 = text.match(/Tarjeta\s+de\s+d[eé]bito\s*:?\s*(?:\*+|X+|•+)?\s*(\d{4})/i)?.[1] || '';
+    const operationNumber = text.match(/C[oó]digo\s+de\s+operaci[oó]n\s*:?\s*([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d{5,})/i)?.[1] || '';
+    const missing = [];
+    if (!amount) missing.push('monto');
+    if (!date) missing.push('fecha');
+    if (missing.length) return { ok: false, error: `No se pudo reconocer: ${missing.join(', ')}.` };
+    return {
+      ok: true,
+      operation: {
+        kind: 'card_payment', amount, currency, chargedAmount: amount, chargedCurrency: currency,
+        exchangeRate: null, date, cardType: 'io', productName: 'Tarjeta iO', cardLast4: '',
+        sourceBank: 'bcp', sourceLast4, operationNumber,
+      },
+    };
+  }
+
   // Un lote puede omitir el encabezado de BBVA al separar la constancia.
   const isBbvaOwnCardPayment = normalized.includes('pagar tarjetas propias') && (
     /\bbbva\b/.test(normalized) || (
@@ -223,6 +245,7 @@ function splitBankOperationTexts(input) {
   const startPatterns = [
     /Constancia\s+de\s+pago(?=\s+C[oó]digo\s+de\s+operaci[oó]n)/gi,
     /Realizaste\s+un\s+pago\s+a\s+tu\s+tarjeta/gi,
+    /Pagaste\s+con\s+[eé]xito\s+tu/gi,
     /Has\s+realizado\s+con\s+[eé]xito\s+la\s+operaci[oó]n/gi,
     /Fecha\s+y\s+hora\s*:?[^\n]*(?:\n|\s)[\s\S]{0,300}?Empresa\s*:\s*(?:\*\*)?IO\s+DE\s+BCP/gi,
   ];

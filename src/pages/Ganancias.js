@@ -1,6 +1,6 @@
 import VentaResolutionModal from '../components/VentaResolutionModal';
 import AccessorySalesPanel from '../components/AccessorySalesPanel';
-import { accessoryProfitRows } from '../utils/accessoryProfitRows';
+import { accessoryProfitRows, includedAccessorySales } from '../utils/accessoryProfitRows';
 // src/pages/Ganancias.js
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionButton, PageHeader, StatCard, LoadingState, ErrorState, formatDisplayMoney } from '../components/ui/VisualUI';
@@ -97,21 +97,18 @@ const splitMetrics = (venta, seller) => {
     const ingreso = Number(venta?.precioVenta ?? 0) / 2;
     const costo = saleCost(venta) / 2;
     const ganancia = ingreso - costo;
-    return { ingreso, costo, ganancia, pct: costo > 0 ? ganancia / costo * 100 : 0 };
+    return { ingreso, costo, ganancia };
   }
   const valorUsd = getValorUsd(venta);
   const envio = getEnvioSoles(venta);
   const tc = getTipoCambioSplit(venta, seller);
-  const costoAccesorios = (venta?.desgloseAccesorios || [])
-    .filter((item) => item.nombre).reduce((total, item) => total + Number(item.costo || 0), 0);
-  const ingreso = (Number(venta?.precioVenta ?? 0) - (venta?.desgloseAccesorios?.length ? Number(venta?.precioDevuelto || 0) : 0)) / 2;
-  // Sin desglose: reembolso recibido baja el costo y lo devuelto al cliente lo sube (equipo dañado).
-  const ajusteDevolucion = venta?.desgloseAccesorios?.length ? 0
-    : Number(venta?.precioDevuelto || 0) - Number(venta?.costoDevuelto || 0);
-  const costo = (valorUsd / 2) * tc + (envio + costoAccesorios + ajusteDevolucion) / 2;
+  const desglose = venta.desgloseAccesorios?.length && !venta.costoPendiente;
+  const ingreso = (Number(venta.precioVenta ?? 0) - (desglose ? Number(venta.precioDevuelto || 0) : 0)) / 2;
+  const ajusteDevolucion = Number(venta.precioDevuelto || 0) - Number(venta.costoDevuelto || 0);
+  const diferenciaCambio = venta.producto?.valor?.monedaCompra === 'PEN' ? 0 : valorUsd * (tc - Number(venta.tipoCambio || tc));
+  const costo = desglose ? (saleCost(venta) + diferenciaCambio) / 2 : (valorUsd * tc + envio + ajusteDevolucion) / 2;
   const ganancia = ingreso - costo;
-  const pct = costo > 0 ? (ganancia / costo) * 100 : 0;
-  return { ingreso, costo, ganancia, pct };
+  return { ingreso, costo, ganancia };
 };
 
 const nombreProducto = (product) => formatProfitProductName(product);
@@ -431,7 +428,12 @@ export default function Ganancias({ setVista }) {
                   const pct = costoTotal > 0 ? (ganancia / costoTotal) * 100 : 0;
                   return (
                     <tr key={v.id} className="border-t">
-                      <td className="p-2 align-top"><span style={nameCellStyle} title={nombreProducto(p)}>{nombreProducto(p) || '--'}</span></td>
+                      <td className="p-2 align-top">
+                        <span style={nameCellStyle} title={nombreProducto(p)}>{nombreProducto(p) || '--'}</span>
+                        {includedAccessorySales(v).map((item) => <div key={item.id} className="text-xs text-slate-600">
+                          {item.nombre} · Ganancia {item.costoPendiente ? 'pendiente' : fmtSoles(item.precioVenta - item.costoVendido)}
+                        </div>)}
+                      </td>
                       <td className="p-2 ux-money">{v.costoPendiente ? 'Costo pendiente' : fmtSoles(costoTotal)}</td>
                       <td className="p-2">
                       {val.fechaCompra ? formatDateLocal(val.fechaCompra) : '--'}
@@ -517,7 +519,7 @@ function ColVendedor({
 
   const handleDeleteVenta = (venta) => { if (venta?.id) setDeletingVentaId(venta.id); };
 
-  const accessorySales = ventas.filter(isAccessorySale);
+  const accessorySales = ventas.flatMap((sale) => isAccessorySale(sale) ? [sale] : includedAccessorySales(sale));
   const equipmentSales = ventas.filter((sale) => !isAccessorySale(sale));
   const accessoryGroups = accessoryProfitRows(accessorySales, nombreProducto);
   const accessoryTotals = accessoryGroups.length ? accessoryGroups.reduce((sum, group) => ({
@@ -543,7 +545,7 @@ function ColVendedor({
               <td className="p-2">Accesorios ({accessoryTotals.units})</td>
               <td className="p-2 ux-money">{accessoryTotals.pendingCount ? 'Costo pendiente' : fmtSoles(accessoryTotals.cost)}</td>
               <td className="p-2">—</td>
-              <td className="p-2 ux-money">{fmtSoles(accessoryTotals.revenue)}</td>
+              <td className="p-2 ux-money">{accessorySales.some((sale) => sale.equipo && sale.precioVenta == null) ? 'Pendiente' : fmtSoles(accessoryTotals.revenue)}</td>
               <td className="p-2 ux-money">{accessoryTotals.pendingCount ? 'Pendiente' : fmtSoles(accessoryTotals.profit)}</td>
               <td className="p-2">{!accessoryTotals.pendingCount && accessoryTotals.cost > 0 ? `${(accessoryTotals.profit / accessoryTotals.cost * 100).toFixed(2)}%` : '—'}</td>
               <td className="p-2">{accessorySales.length === 1 ? formatDateLocal(accessorySales[0].fechaVenta) : 'Varias fechas'}</td>
@@ -562,17 +564,17 @@ function ColVendedor({
                 const p = v.producto || {};
                 const val = p.valor || {};
                 const share = Number(v.__share ?? 1);
-                const costoTotal = saleCost(v);
-                const precioVenta = Number(v.precioVenta ?? 0);
-                const gananciaBase = Number(v.ganancia ?? (precioVenta - costoTotal));
                 const split = v.__split;
                 const splitCalc = split ? splitMetrics(v, sellerSlug) : null;
-                const costoMostrar = split ? splitCalc?.costo : costoTotal;
-                const precioMostrar = split ? splitCalc?.ingreso : precioVenta;
-                const gananciaMostrar = split ? splitCalc?.ganancia : gananciaBase * share;
-                const pctMostrar = split
-                  ? splitCalc?.pct
-                  : (costoTotal > 0 ? (gananciaBase / costoTotal) * 100 : 0);
+                const incluidos = includedAccessorySales(v);
+                const costoAccesorios = incluidos.reduce((total, item) => total + Number(item.costoVendido || 0), 0) * share;
+                const ingresoAccesorios = incluidos.reduce((total, item) => total + Number(item.precioVenta || 0), 0) * share;
+                const precioVenta = Number(v.precioVenta ?? 0) - (incluidos.length ? Number(v.precioDevuelto || 0) : 0);
+                const costoMostrar = (splitCalc?.costo ?? saleCost(v)) - costoAccesorios;
+                const precioMostrar = (splitCalc?.ingreso ?? precioVenta) - ingresoAccesorios;
+                const gananciaMostrar = incluidos.length ? precioMostrar - costoMostrar
+                  : (splitCalc?.ganancia ?? Number(v.ganancia ?? (precioMostrar - costoMostrar)));
+                const pctMostrar = costoMostrar > 0 ? gananciaMostrar / costoMostrar * 100 : 0;
 
                 return (
                   <tr key={v.id} className="border-t">
@@ -592,7 +594,7 @@ function ColVendedor({
                     </td>
                     <td className="p-2 ux-money">{fmtSoles(precioMostrar)}</td>
                     <td className="p-2 ux-money">{v.costoPendiente ? 'Costo pendiente' : fmtSoles(gananciaMostrar)}</td>
-                    <td className="p-2">{isFinite(pctMostrar) ? `${pctMostrar.toFixed(2)}%` : '--'}</td>
+                    <td className="p-2">{!v.costoPendiente && isFinite(pctMostrar) ? `${pctMostrar.toFixed(2)}%` : '--'}</td>
                     <td className="p-2">
                       {v.fechaVenta ? formatDateLocal(v.fechaVenta) : '--'}
                     </td>
@@ -739,7 +741,7 @@ function ModalSunat({ seller, onClose, ventas }) {
   );
 
   const filas = useMemo(() => {
-    const detalle = lista.map(v => {
+    const detalle = lista.flatMap(v => {
       const p = v.producto || {};
       const val = p.valor || {};
       const share = Number(v.__share ?? 1);
@@ -751,14 +753,18 @@ function ModalSunat({ seller, onClose, ventas }) {
 
       const valorDecUSD = valorDecUSDBase * share;
       const envioSoles = envioSolesBase * share;
-      const ventaSoles = ventaSolesBase * share;
       const decSoles = valorDecUSD * tipoCambio;
       const accessorySale = isAccessorySale(v);
-      const ajusteDevolucion = (Number(v.precioDevuelto || 0) - Number(v.costoDevuelto || 0)) * share;
-      const costoBase = accessorySale ? saleCost(v) * share : decSoles + envioSoles + ajusteDevolucion;
-      const gananciaNeta = ventaSoles - costoBase;
+      const incluidos = includedAccessorySales(v);
+      const ingresoAccesorios = incluidos.reduce((sum, item) => sum + Number(item.precioVenta || 0), 0);
+      const ventaSoles = (ventaSolesBase - (incluidos.length ? Number(v.precioDevuelto || 0) : 0) - ingresoAccesorios) * share;
+      const equipoOriginal = v.distribucionStock?.find((item) => Number(item.productoId) === Number(v.productoId));
+      const equipoNeto = v.desgloseAccesorios?.find((item) => Number(item.productoId) === Number(v.productoId));
+      const ajusteDevolucion = incluidos.length ? (Number(equipoNeto?.costo || 0) - Number(equipoOriginal?.costoUnitario || 0)) * share
+        : (Number(v.precioDevuelto || 0) - Number(v.costoDevuelto || 0)) * share;
+      const costoBase = v.costoPendiente ? null : accessorySale ? saleCost(v) * share : decSoles + envioSoles + ajusteDevolucion;
 
-      return {
+      return [{
         id: v.id,
         nombre: nombreProducto(p),
         valorDecUSD,
@@ -766,12 +772,19 @@ function ModalSunat({ seller, onClose, ventas }) {
         envioSoles,
         ventaSoles,
         costoBase,
-        gananciaNeta,
+        gananciaNeta: costoBase == null ? null : ventaSoles - costoBase,
         fechaVenta: v.fechaVenta || v.createdAt || null,
         split: share !== 1,
         accessory: accessorySale,
         units: Math.max(1, Number(v.cantidad || 1)),
-      };
+      }, ...incluidos.map((item) => ({
+        id: item.id, valorDecUSD: 0, decSoles: 0, envioSoles: 0,
+        ventaSoles: Number(item.precioVenta || 0) * share,
+        costoBase: item.costoPendiente ? null : Number(item.costoVendido) * share,
+        gananciaNeta: item.costoPendiente ? null : (Number(item.precioVenta) - Number(item.costoVendido)) * share,
+        ingresoPendiente: item.precioVenta == null,
+        fechaVenta: item.fechaVenta, accessory: true, units: item.cantidad,
+      }))];
     });
     // Los accesorios se muestran juntos en una sola fila con su cantidad total.
     const accesorios = detalle.filter((f) => f.accessory);
@@ -785,8 +798,9 @@ function ModalSunat({ seller, onClose, ventas }) {
       decSoles: sum('decSoles'),
       envioSoles: sum('envioSoles'),
       ventaSoles: sum('ventaSoles'),
-      costoBase: sum('costoBase'),
-      gananciaNeta: sum('gananciaNeta'),
+      costoBase: accesorios.some((f) => f.costoBase == null) ? null : sum('costoBase'),
+      gananciaNeta: accesorios.some((f) => f.gananciaNeta == null) ? null : sum('gananciaNeta'),
+      ingresoPendiente: accesorios.some((f) => f.ingresoPendiente),
       fechaVenta: fechas.size === 1 ? accesorios[0].fechaVenta : null,
       variasFechas: fechas.size > 1,
       split: false,
@@ -806,7 +820,7 @@ function ModalSunat({ seller, onClose, ventas }) {
       ventaTotal += f.ventaSoles;
       ganTotal += f.gananciaNeta;
     }
-    return { envioTotal, decTotalS, baseTotal, ventaTotal, ganTotal };
+    return { envioTotal, decTotalS, baseTotal, ventaTotal, ganTotal, costoPendiente: filas.some((f) => f.costoBase == null) };
   }, [filas]);
 
   return (
@@ -870,9 +884,9 @@ function ModalSunat({ seller, onClose, ventas }) {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-4">
           <Kpi titulo="Envio total" valor={fmtSoles(kpis.envioTotal)} />
           <Kpi titulo="DEC total (S/)" valor={fmtSoles(kpis.decTotalS)} />
-          <Kpi titulo="Costo base (S/)" valor={fmtSoles(kpis.baseTotal)} />
+          <Kpi titulo="Costo base (S/)" valor={kpis.costoPendiente ? 'Pendiente' : fmtSoles(kpis.baseTotal)} />
           <Kpi titulo="Venta total (S/)" valor={fmtSoles(kpis.ventaTotal)} />
-          <Kpi titulo="Ganancia neta (S/)" valor={fmtSoles(kpis.ganTotal)} />
+          <Kpi titulo="Ganancia neta (S/)" valor={kpis.costoPendiente ? 'Pendiente' : fmtSoles(kpis.ganTotal)} />
         </div>
 
         {/* Tabla detalle (Sunat mantiene DEC $) */}
@@ -909,9 +923,9 @@ function ModalSunat({ seller, onClose, ventas }) {
                     <td className="p-2 ux-money">{fmtUSD(f.valorDecUSD)}</td>
                     <td className="p-2 ux-money">{fmtSoles(f.decSoles)}</td>
                     <td className="p-2 ux-money">{fmtSoles(f.envioSoles)}</td>
-                    <td className="p-2 ux-money">{fmtSoles(f.ventaSoles)}</td>
-                    <td className="p-2 ux-money">{fmtSoles(f.costoBase)}</td>
-                    <td className="p-2 ux-money">{fmtSoles(f.gananciaNeta)}</td>
+                    <td className="p-2 ux-money">{f.ingresoPendiente ? 'Pendiente' : fmtSoles(f.ventaSoles)}</td>
+                    <td className="p-2 ux-money">{f.costoBase == null ? 'Pendiente' : fmtSoles(f.costoBase)}</td>
+                    <td className="p-2 ux-money">{f.gananciaNeta == null ? 'Pendiente' : fmtSoles(f.gananciaNeta)}</td>
                     <td className="p-2">
                       {f.variasFechas ? 'Varias fechas' : f.fechaVenta ? formatDateLocal(f.fechaVenta) : '--'}
                     </td>

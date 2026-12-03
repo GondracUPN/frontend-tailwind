@@ -1318,6 +1318,8 @@ const confirmAction = async () => {
       const guiaDigits = guiaRaw.replace(/\D+/g, '');
       const isIngresoMiami = /EN\s+MIAMI|SIN\s+FACTURA|PROCESANDO\s+FACTURA|PROCESADO\s+FACTURA/.test(estado);
       if (guiaDigits.length < 6) return false;
+      // Lo que ya llego a sucursal se gestiona en Recojo Eshopex, no en pendientes.
+      if (isEshopexAtBranch(estado)) return false;
       if (getEshopexGuideKeys(guiaRaw).some((key) => productosByEshopex[key])) return false;
       if (getEshopexGuideKeys(guiaRaw).some((key) => personalByEshopex[key])) return false;
       if (guiaDigits && trackingUsaEnEshopex.has(guiaDigits)) return false;

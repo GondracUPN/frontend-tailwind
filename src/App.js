@@ -274,6 +274,8 @@ const getFilteredEshopexPendientes = (rows, productos) => {
       const guiaDigits = guiaRaw.replace(/\D+/g, '');
       const isIngresoMiami = /EN\s+MIAMI|SIN\s+FACTURA|PROCESANDO\s+FACTURA|PROCESADO\s+FACTURA/.test(estado);
       if (guiaDigits.length < 6) return false;
+      // Lo que ya llego a sucursal se gestiona en Recojo Eshopex, no en pendientes.
+      if (/EN\s*SUCURSAL/.test(estado)) return false;
       if (getEshopexGuideKeysGlobal(guiaRaw).some((key) => productosByEshopex[key])) return false;
       if (guiaDigits && trackingUsaEnEshopex.has(guiaDigits)) return false;
       if (isIngresoMiami) return true;

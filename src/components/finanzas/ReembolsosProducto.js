@@ -23,9 +23,33 @@ export const MOTIVOS_RECLAMO = [
   'Llegó algo distinto al producto comprado.',
 ];
 export const MOTIVO_EQUIPO_DANADO = 'Equipo dañado.';
-const esParcial = (r) => r?.tipoReclamo === 'dano_parcial';
+export const MOTIVO_DEVOLUCION_TAX = 'Devolución de taxes.';
+/** Tasa del tax cobrado sobre artículo + envío; el total de compra ya lo incluye. */
+export const PORCENTAJE_DEVOLUCION_TAX = 0.07;
+const esParcial = (r) => ['dano_parcial', 'devolucion_tax'].includes(r?.tipoReclamo);
+const esTax = (r) => r?.tipoReclamo === 'devolucion_tax';
+const tituloParcial = (r) => (esTax(r) ? 'Devolución de taxes' : 'Equipo dañado · devolución parcial');
+const PARCIALES = {
+  dano_parcial: { motivo: MOTIVO_EQUIPO_DANADO, titulo: 'Equipo dañado · devolución parcial' },
+  devolucion_tax: { motivo: MOTIVO_DEVOLUCION_TAX, titulo: 'Devolución de taxes' },
+};
 const cerrado = (r) =>
   ['recibido', 'rechazado', 'perdida_definitiva', 'anulado'].includes(r.estado);
+
+/**
+ * Devolución de taxes: el total de compra (USD) ya incluye el 7% cobrado sobre artículo + envío,
+ * así que tax = total − total / 1.07, a 2 decimales ('' si no hay compra en USD).
+ * Ej.: 450 + 22.15 envío + 33.05 tax = 505.20 → 33.05.
+ */
+export function montoTaxSugerido(producto) {
+  const totalCents = producto?.valor?.monedaCompra === 'USD' ? Math.round(Number(producto.valor.valorProducto) * 100) : 0;
+  if (!(totalCents > 0)) return '';
+  const sinTaxCents = Math.round(totalCents / (1 + PORCENTAJE_DEVOLUCION_TAX));
+  return ((totalCents - sinTaxCents) / 100).toFixed(2);
+}
+/** La devolución de taxes vuelve a la tarjeta de crédito con que se compró. */
+const cuentasParaReclamo = (reclamo, cuentas) =>
+  cuentas.filter((c) => c.activo && (!esTax(reclamo) || c.tipo === 'tarjeta_credito'));
 
 function ReembolsoRecibido({ reclamo, producto, cuentas, onDone, onCancel }) {
   const [clave] = useState(nuevaClave);
@@ -98,7 +122,7 @@ function ReembolsoRecibido({ reclamo, producto, cuentas, onDone, onCancel }) {
             onChange={(e) => setDia(e.target.value)}
           />
         </Campo>
-        <Campo label="Cuenta o tarjeta que recibió el reembolso">
+        <Campo label={esTax(reclamo) ? 'Tarjeta de crédito que recibió la devolución' : 'Cuenta o tarjeta que recibió el reembolso'}>
           <select
             required
             className={inputCls}
@@ -106,8 +130,7 @@ function ReembolsoRecibido({ reclamo, producto, cuentas, onDone, onCancel }) {
             onChange={(e) => setCuentaId(e.target.value)}
           >
             <option value="">Selecciona</option>
-            {cuentas
-              .filter((c) => c.activo)
+            {cuentasParaReclamo(reclamo, cuentas)
               .map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.nombre}
@@ -191,11 +214,11 @@ export default function ReembolsosProducto({ producto, onChanged, clientePedido 
     try {
       await finanzasApi.crearReembolso({
         productoId: producto.id,
-        tipoReclamo: 'dano_parcial',
-        motivo: MOTIVO_EQUIPO_DANADO,
+        tipoReclamo: danado.tipo,
+        motivo: PARCIALES[danado.tipo].motivo,
         fechaIncidencia: danado.fecha,
         montoReclamado: Number(danado.monto),
-        ...(clientePedido && danado.saldo !== '' ? { saldoClientePen: Number(danado.saldo) } : {}),
+        ...(danado.tipo === 'dano_parcial' && clientePedido && danado.saldo !== '' ? { saldoClientePen: Number(danado.saldo) } : {}),
       });
       await refrescar();
     } catch (err) {
@@ -261,7 +284,7 @@ export default function ReembolsosProducto({ producto, onChanged, clientePedido 
               </button>
             )}
           </div>
-          <p>{esParcial(r) ? 'Equipo dañado · devolución parcial' : r.motivo}</p>
+          <p>{esParcial(r) ? tituloParcial(r) : r.motivo}</p>
           {esParcial(r) && r.saldoClientePen != null && (
             <p>Saldo a favor del cliente: S/ {Number(r.saldoClientePen).toFixed(2)}</p>
           )}
@@ -380,9 +403,9 @@ export default function ReembolsosProducto({ producto, onChanged, clientePedido 
         <form
           onSubmit={crearDanado}
           className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3"
-          aria-label="Reclamo equipo dañado"
+          aria-label={danado.tipo === 'devolucion_tax' ? 'Reclamo devolución de taxes' : 'Reclamo equipo dañado'}
         >
-          <p className="text-sm font-medium">Equipo dañado · devolución parcial</p>
+          <p className="text-sm font-medium">{PARCIALES[danado.tipo].titulo}</p>
           <div className="grid grid-cols-2 gap-2 text-sm">
             <Campo label="Fecha de emisión del reembolso">
               <input required type="date" className={inputCls} value={danado.fecha}
@@ -394,14 +417,19 @@ export default function ReembolsosProducto({ producto, onChanged, clientePedido 
                 onChange={(e) => setDanado({ ...danado, monto: e.target.value })} />
             </Campo>
           </div>
-          {clientePedido && (
+          {danado.tipo === 'devolucion_tax' && (
+            <p className="text-xs text-slate-600">
+              Monto calculado: el tax del 7% que ya viene dentro del total de la compra (artículo + envío). Si te devolvieron otro monto, corrígelo.
+            </p>
+          )}
+          {danado.tipo === 'dano_parcial' && clientePedido && (
             <Campo label={`Devolución a ${clientePedido} (S/)`}>
               <input type="number" min="0.01" step="0.01" className={inputCls} value={danado.saldo}
                 onChange={(e) => setDanado({ ...danado, saldo: e.target.value })} />
             </Campo>
           )}
           <p className="text-xs text-slate-600">
-            El producto y la venta no cambian.{clientePedido ? ` Lo indicado en soles pasa a saldo a favor de ${clientePedido} al registrar el reclamo, sin esperar a que llegue el reembolso.` : ''} Cuando el dinero llegue, confirma la fecha y la cuenta.
+            El producto y la venta no cambian; lo devuelto baja el costo del equipo.{danado.tipo === 'dano_parcial' && clientePedido ? ` Lo indicado en soles pasa a saldo a favor de ${clientePedido} al registrar el reclamo, sin esperar a que llegue el reembolso.` : ''} Cuando el dinero llegue, confirma la fecha y la cuenta.
           </p>
           <div className="flex justify-end gap-2">
             <button type="button" className={btnCls} onClick={() => setDanado(null)}>Cancelar</button>
@@ -423,9 +451,16 @@ export default function ReembolsosProducto({ producto, onChanged, clientePedido 
             <button
               type="button"
               className={btnCls}
-              onClick={() => setDanado({ fecha: hoy(), monto: '', saldo: '' })}
+              onClick={() => setDanado({ tipo: 'dano_parcial', fecha: hoy(), monto: '', saldo: '' })}
             >
               Reclamo equipo dañado
+            </button>
+            <button
+              type="button"
+              className={btnCls}
+              onClick={() => setDanado({ tipo: 'devolucion_tax', fecha: hoy(), monto: montoTaxSugerido(producto), saldo: '' })}
+            >
+              Devolución de taxes
             </button>
           </div>
         )

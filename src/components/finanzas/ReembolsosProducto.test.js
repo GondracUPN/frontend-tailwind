@@ -168,3 +168,47 @@ test('equipo dañado sin cliente de pedido no muestra la devolución en soles', 
   expect(screen.queryByLabelText(/Devolución a/)).not.toBeInTheDocument();
   expect(screen.getByLabelText('Monto devuelto (USD)')).toBeInTheDocument();
 });
+
+test('devolución de taxes sugiere el tax incluido en la compra, es editable y no pide saldo del cliente', async () => {
+  render(<ReembolsosProducto producto={producto} clientePedido="Jorge" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Devolución de taxes' }));
+  const monto = screen.getByLabelText('Monto devuelto (USD)');
+  expect(monto).toHaveValue(49.08); // 750.19 − 750.19 / 1.07
+  expect(screen.queryByLabelText(/Devolución a/)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Fecha de emisión del reembolso'), { target: { value: '2026-11-25' } });
+  fireEvent.change(monto, { target: { value: '60.10' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Registrar reclamo' }));
+  await waitFor(() =>
+    expect(finanzasApi.crearReembolso).toHaveBeenCalledWith({
+      productoId: 476,
+      tipoReclamo: 'devolucion_tax',
+      motivo: 'Devolución de taxes.',
+      fechaIncidencia: '2026-11-25',
+      montoReclamado: 60.1,
+    }),
+  );
+});
+
+test('devolución de taxes saca el 7% incluido en el total de la compra (recibo real 505.20 → 33.05)', async () => {
+  render(<ReembolsosProducto producto={{ ...producto, valor: { monedaCompra: 'USD', valorProducto: '505.20' } }} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Devolución de taxes' }));
+  expect(screen.getByLabelText('Monto devuelto (USD)')).toHaveValue(33.05);
+  expect(screen.queryByLabelText('Costo de envío (USD)')).not.toBeInTheDocument();
+});
+
+test('al confirmar una devolución de taxes solo se listan tarjetas de crédito', async () => {
+  finanzasApi.cuentas.mockResolvedValue([
+    { id: 1, nombre: 'Banco', activo: true, tipo: 'banco' },
+    { id: 2, nombre: 'Visa BCP', activo: true, tipo: 'tarjeta_credito' },
+    { id: 3, nombre: 'Amex vieja', activo: false, tipo: 'tarjeta_credito' },
+  ]);
+  finanzasApi.reembolsos.mockResolvedValue([
+    { id: 12, estado: 'reclamo_abierto', tipoReclamo: 'devolucion_tax', motivo: 'Devolución de taxes.', moneda: 'USD',
+      montoReclamado: '56.26', costoOriginal: '208.16', tipoCambioCompra: '3.7000', fechaIncidencia: '2026-11-25', eventos: [] },
+  ]);
+  render(<ReembolsosProducto producto={producto} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirmar llegada a la cuenta' }));
+  const select = screen.getByLabelText('Tarjeta de crédito que recibió la devolución');
+  const opciones = Array.from(select.querySelectorAll('option')).map((o) => o.textContent);
+  expect(opciones).toEqual(['Selecciona', 'Visa BCP']);
+});

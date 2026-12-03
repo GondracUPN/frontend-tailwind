@@ -245,11 +245,16 @@ const statementDates = (lines, label) => {
     .map(([, day, month, year]) => `${year.length === 2 ? `20${year}` : year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`);
 };
 
-const isAmexPdf = (lines) => lines.some((line) =>
-  /\bestado de cuenta(?: de)? tarjeta american express\b/.test(normalizeText(line)));
+const bcpCardFromPdf = (lines) => {
+  const normalized = lines.map(normalizeText);
+  if (normalized.some((line) => /\bestado de cuenta(?: de)? tarjeta american express\b/.test(line))) return 'bcp_amex';
+  const hasVisaTitle = normalized.some((line) => /^estado de cuenta(?: de)? tarjeta visa\b/.test(line));
+  const hasBcpSummary = normalized.some((line) => /^monto total facturado\b/.test(line));
+  return hasVisaTitle && hasBcpSummary ? 'bcp_visa' : '';
+};
 
-export const amexCycleFromPdf = (lines) => {
-  if (!isAmexPdf(lines)) return null;
+export const bcpCycleFromPdf = (lines) => {
+  if (!bcpCardFromPdf(lines)) return null;
   const [from, to] = statementDates(lines, /\bciclo de facturacion\b/);
   const [due] = statementDates(lines, /\bfecha limite de pago\b/);
   return from && to && due && from <= to && to < due ? { from, to, due } : null;
@@ -267,7 +272,7 @@ export const pdfLinesToBulkText = (lines, mode = 'credito') => {
   const allText = lines.join(' ');
   const [, cycleEnd] = statementDates(lines, /\bciclo de facturacion\b/);
   const [, cycleYear, cycleMonth, cycleDay] = cycleEnd?.match(/^(\d{4})-(\d{2})-(\d{2})$/) || [];
-  const amexCredit = mode === 'credito' && isAmexPdf(lines);
+  const bcpCredit = mode === 'credito' && bcpCardFromPdf(lines);
   const shortYear = allText.match(/\b\d{1,2}\/\d{1,2}\/(\d{2})\b/)?.[1];
   const detectedYear = cycleYear || allText.match(/\b(20\d{2})\b/)?.[1]
     || (shortYear ? `20${shortYear}` : new Date().getFullYear());
@@ -275,7 +280,7 @@ export const pdfLinesToBulkText = (lines, mode = 'credito') => {
   let inInstallmentPlanDetails = false;
   return lines.flatMap((line) => {
     const normalizedLine = normalizeText(line);
-    const fee = amexCredit && cycleEnd && normalizedLine.match(STATEMENT_FEE);
+    const fee = bcpCredit && cycleEnd && normalizedLine.match(STATEMENT_FEE);
     if (fee) {
       const [, label, first, second, currency] = fee;
       const concept = label === 'intereses' ? 'intereses' : 'desgravamen';
@@ -902,10 +907,10 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
         const pdfLines = await extractPdfTextLines(file, pdfPassword);
         const value = pdfLinesToBulkText(pdfLines, activeMode);
         if (!value.trim()) throw new Error(activeMode === 'debito' ? 'No se encontraron pagos a tarjeta en el PDF.' : activeMode === 'debito_abonos' ? 'No se encontraron abonos en el PDF.' : 'No se encontraron gastos en el PDF.');
-        const isAmexStatement = activeMode === 'credito' && isAmexPdf(pdfLines);
-        setPdfStatement(isAmexStatement ? amexCycleFromPdf(pdfLines) : null);
-        setPdfCreditCard(isAmexStatement ? 'bcp_amex' : '');
-        if (isAmexStatement) setTarjeta('');
+        const detectedCard = activeMode === 'credito' ? bcpCardFromPdf(pdfLines) : '';
+        setPdfStatement(detectedCard ? bcpCycleFromPdf(pdfLines) : null);
+        setPdfCreditCard(detectedCard);
+        if (detectedCard) setTarjeta('');
         setBulkText(value);
         setFileName(file.name);
         setReviewed({});
@@ -1229,28 +1234,27 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
             </div>
           )}
 
+          {pdfStatement && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 p-3 text-sm">
+              <div>
+                <div className="font-semibold">Ciclo de facturación del PDF · {pdfStatement.from} al {pdfStatement.to}</div>
+                <div>Vence el {pdfStatement.due}</div>
+              </div>
+              {statementCardId && <button type="button" onClick={saveStatementOnly} disabled={saving} className="rounded border border-indigo-300 px-3 py-2 text-indigo-800 disabled:opacity-60">
+                Guardar solo fechas
+              </button>}
+            </div>
+          )}
           {comparison && (
             <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-sm">
               <div className="font-semibold text-indigo-950">{activeMode === 'debito_abonos' ? 'Abonos frente a ingresos y pagos recibidos del período' : activeMode === 'debito_gastos' ? 'Comparación con cargos de todos los bancos de débito' : `Comparación con ${cardLabel(cards.find((card) => cardValue(card) === tarjeta)) || tarjeta}`}</div>
-              <div className="mt-1 text-indigo-800">Periodo detectado: {comparison.from} al {comparison.to} · Coinciden por fecha y monto: {comparison.matched}/{comparison.totalImported} · Faltan en el sistema: {comparison.missing.length}</div>
+              <div className="mt-1 text-indigo-800">Fechas de los movimientos: {comparison.from} al {comparison.to} · Coinciden por fecha y monto: {comparison.matched}/{comparison.totalImported} · Faltan en el sistema: {comparison.missing.length}</div>
               <div className="mt-3 max-h-[60vh] overflow-auto rounded-lg border border-indigo-200 bg-white">
                 <table className="min-w-[760px] w-full text-xs">
                   <thead className="bg-indigo-100 text-indigo-950"><tr><th className="w-1/2 p-2 text-left">Movimientos cargados ({comparison.imported.length})</th><th className="w-1/2 border-l border-indigo-200 p-2 text-left">Movimientos en el sistema ({comparison.candidates.length})</th></tr></thead>
                   <tbody><ExpenseComparisonRows comparison={comparison} reviewed={reviewed} setReviewed={setReviewed} conceptOverrides={conceptOverrides} setConceptOverrides={setConceptOverrides} conceptOptions={conceptOptions} mode={activeMode} exchangeRates={exchangeRates} setExchangeRates={setExchangeRates} /></tbody>
                 </table>
               </div>
-            </div>
-          )}
-
-          {statementCardId && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 p-3 text-sm">
-              <div>
-                <div className="font-semibold">Período · {pdfStatement.from} al {pdfStatement.to}</div>
-                <div>Vence el {pdfStatement.due}</div>
-              </div>
-              <button type="button" onClick={saveStatementOnly} disabled={saving} className="rounded border border-indigo-300 px-3 py-2 text-indigo-800 disabled:opacity-60">
-                Guardar solo fechas
-              </button>
             </div>
           )}
           <div className="flex justify-end gap-2 pt-2">
