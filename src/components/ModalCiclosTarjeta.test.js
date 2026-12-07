@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import api from '../api';
-import ModalCiclosTarjeta, { buildAllocatedCycles, cycleOptionsForMovement, findBoundaryPurchases } from './ModalCiclosTarjeta';
+import ModalCiclosTarjeta, { buildAllocatedCycles } from './ModalCiclosTarjeta';
 
 describe('ModalCiclosTarjeta', () => {
   it('calcula cargos y pagos a partir del registro aunque el ciclo conserve importes antiguos de un PDF', () => {
@@ -181,6 +181,7 @@ describe('ModalCiclosTarjeta', () => {
     expect(previousCycle.totals.usd).toBe(100);
     expect(previousCycle.paidUsdAmount).toBe(0);
     expect(previousCycle.refunds.usd).toBe(30);
+    expect(previousCycle.cashbackItems).toMatchObject([{ id: 2, monto: -30 }]);
     expect(previousCycle.pendingUsdAmount).toBe(70);
     expect(dateCycle.totals.usd).toBe(0);
     expect(dateCycle.items).toHaveLength(0);
@@ -197,8 +198,6 @@ describe('ModalCiclosTarjeta', () => {
     expect(cycles.get('io:2026-04').totals.usd).toBe(100);
     expect(cycles.get('io:2026-05').totals.usd).toBe(50);
     expect(cycles.get('io:2026-05').items.some((row) => row.id === cashback.id)).toBe(true);
-    expect(findBoundaryPurchases({ creditRows: rows, card: 'io', year: 2026, month: 4 }).some((item) => item.row.id === cashback.id)).toBe(true);
-    expect(cycleOptionsForMovement({ card: 'io', year: 2026, month: 4, row: cashback })).toEqual(['2026-04', '2026-05']);
   });
 
   it('descuenta un cashback BCP en el mes de pago elegido', () => {
@@ -210,7 +209,6 @@ describe('ModalCiclosTarjeta', () => {
     const cycles = buildAllocatedCycles({ rows, creditRows: rows, cardKeys: ['bcp_visa'], selectedYear: 2026, selectedMonth: 5 });
     expect(cycles.get('bcp_visa:2026-04').totals.pen).toBe(100);
     expect(cycles.get('bcp_visa:2026-05').totals.pen).toBe(50);
-    expect(cycleOptionsForMovement({ card: 'bcp_visa', year: 2026, month: 4, row: rows[2] })).toEqual(['2026-04', '2026-05']);
   });
 
   it('envia una compra BCP hecha el dia de cierre a la facturacion siguiente', () => {
@@ -254,22 +252,97 @@ describe('ModalCiclosTarjeta', () => {
     expect(cycles.get('interbank:2026-09').totals.pen).toBe(50);
     expect(cycles.get('interbank:2026-10').totals.pen).toBe(70);
 
-    const boundary = findBoundaryPurchases({ creditRows: rows, card: 'interbank', year: 2026, month: 9 });
-    expect(boundary.map((item) => [item.row.id, item.boundary])).toEqual([
-      [20, 'Dia antes del cierre'],
-      [21, 'Ultimo dia'],
-    ]);
   });
 
-  it('ofrece ciclo anterior y actual al inicio, pero actual y siguiente al cierre', () => {
-    const start = { id: 31, concepto: 'gusto', metodoPago: 'credito', fecha: '2026-07-25', tarjeta: 'interbank' };
-    const end = { id: 32, concepto: 'gusto', metodoPago: 'credito', fecha: '2026-08-26', tarjeta: 'interbank' };
-    const cashback = { id: 33, concepto: 'cashback', metodoPago: 'credito', fecha: '2026-08-15', tarjeta: 'interbank', monto: '-15.00' };
-    const boundary = findBoundaryPurchases({ creditRows: [start, end, cashback], card: 'interbank', year: 2026, month: 9 });
-    expect(boundary.map((item) => item.row.id)).toEqual([31, 33, 32]);
-    expect(cycleOptionsForMovement({ card: 'interbank', year: 2026, month: 9, row: start, boundary: boundary[0].boundary })).toEqual(['2026-08', '2026-09']);
-    expect(cycleOptionsForMovement({ card: 'interbank', year: 2026, month: 9, row: end, boundary: boundary[2].boundary })).toEqual(['2026-09', '2026-10']);
-    expect(cycleOptionsForMovement({ card: 'interbank', year: 2026, month: 9, row: cashback })).toEqual(['2026-09', '2026-10']);
+  it('abre la tarjeta, separa los gastos por moneda y navega solo a ciclos con gastos de esa tarjeta', () => {
+    const credit = { metodoPago: 'credito', tarjeta: 'bcp_visa' };
+    const rows = [
+      { ...credit, id: 1, concepto: 'Gasto en soles', fecha: '2026-08-05', moneda: 'PEN', monto: 55 },
+      { ...credit, id: 2, concepto: 'Gasto en dólares', fecha: '2026-08-07', moneda: 'USD', monto: 40 },
+      { ...credit, id: 3, concepto: 'cashback', fecha: '2026-08-15', moneda: 'USD', monto: -10 },
+      { ...credit, id: 4, concepto: 'Gasto anterior', fecha: '2026-06-10', moneda: 'PEN', monto: 70 },
+      { ...credit, id: 5, concepto: 'Otra tarjeta', fecha: '2026-09-07', moneda: 'USD', monto: 90, tarjeta: 'bcp_amex' },
+    ];
+    render(<ModalCiclosTarjeta rows={rows} />);
+    fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-09' } });
+    fireEvent.click(screen.getByRole('button', { name: 'BCP Visa' }));
+
+    const detail = within(screen.getByRole('dialog', { name: 'Gastos de BCP Visa' }));
+    expect(detail.getByText('Pago de Septiembre 2026')).toBeInTheDocument();
+    expect(detail.getByText('S/ 55.00', { selector: 'div' })).toBeInTheDocument();
+    expect(detail.getByText('$ 30.00')).toBeInTheDocument();
+    expect(within(detail.getByRole('region', { name: 'Soles' })).getByText('Gasto en soles')).toBeInTheDocument();
+    expect(within(detail.getByRole('region', { name: 'Dólares' })).getByText('Gasto en dólares')).toBeInTheDocument();
+    expect(detail.getByRole('button', { name: 'Ver ciclo siguiente con gastos' })).toBeDisabled();
+
+    fireEvent.click(detail.getByRole('button', { name: 'Ver ciclo anterior con gastos' }));
+    expect(screen.getByText('Pago de Julio 2026')).toBeInTheDocument();
+    expect(screen.getByText('Gasto anterior')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ver ciclo anterior con gastos' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Ver ciclo siguiente con gastos' }));
+    expect(screen.getByText('Pago de Septiembre 2026')).toBeInTheDocument();
+  });
+
+  it('mueve gastos marcados al siguiente ciclo y permite regresar un gasto único', async () => {
+    const credit = { metodoPago: 'credito', tarjeta: 'bcp_visa', fecha: '2026-08-05', moneda: 'USD' };
+    const first = { ...credit, id: 1, concepto: 'Primer gasto', monto: 55 };
+    const second = { ...credit, id: 2, concepto: 'Segundo gasto', monto: 40 };
+    const patch = jest.spyOn(api, 'patch').mockImplementation((path, { cicloOverride }) => Promise.resolve({
+      ...(path === '/gastos/1/ciclo' ? first : second), cicloOverride,
+    }));
+    const onRowUpdated = jest.fn();
+    try {
+      const { rerender } = render(<ModalCiclosTarjeta rows={[first, second]} onRowUpdated={onRowUpdated} />);
+      fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-09' } });
+      fireEvent.click(screen.getByRole('button', { name: 'BCP Visa' }));
+      expect(screen.getByRole('button', { name: 'Mover al ciclo siguiente' })).toBeDisabled();
+      fireEvent.click(screen.getByRole('checkbox', { name: /Primer gasto/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Mover al ciclo siguiente' }));
+
+      const moved = { ...first, cicloOverride: '2026-10' };
+      await waitFor(() => expect(onRowUpdated).toHaveBeenCalledWith(moved));
+      expect(patch).toHaveBeenCalledTimes(1);
+      expect(patch).toHaveBeenCalledWith('/gastos/1/ciclo', { cicloOverride: '2026-10' });
+      rerender(<ModalCiclosTarjeta rows={[moved, second]} onRowUpdated={onRowUpdated} />);
+      expect(screen.queryByText('Primer gasto')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Ver ciclo siguiente con gastos' }));
+      expect(screen.getByText('Primer gasto')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Mover al ciclo anterior' }));
+      await waitFor(() => expect(onRowUpdated).toHaveBeenCalledWith({ ...first, cicloOverride: '2026-09' }));
+      expect(patch).toHaveBeenLastCalledWith('/gastos/1/ciclo', { cicloOverride: '2026-09' });
+    } finally {
+      patch.mockRestore();
+    }
+  });
+
+  it('conserva seleccionados los gastos que fallaron al mover varios a la vez', async () => {
+    const rows = ['Primero', 'Segundo', 'Tercero'].map((concepto, index) => ({
+      id: index + 1, concepto, metodoPago: 'credito', tarjeta: 'bcp_visa', fecha: '2026-08-05', moneda: 'PEN', monto: 10,
+    }));
+    const moved = { ...rows[0], cicloOverride: '2026-08' };
+    const patch = jest.spyOn(api, 'patch').mockResolvedValueOnce(moved).mockRejectedValueOnce(new Error());
+    const onRowUpdated = jest.fn();
+    try {
+      const { rerender } = render(<ModalCiclosTarjeta rows={rows} onRowUpdated={onRowUpdated} />);
+      fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-09' } });
+      fireEvent.click(screen.getByRole('button', { name: 'BCP Visa' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: /Primero/ }));
+      fireEvent.click(screen.getByRole('checkbox', { name: /Segundo/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Mover al ciclo anterior' }));
+
+      expect(await screen.findByText(/Se guardaron 1 de 2 movimientos/)).toBeInTheDocument();
+      expect(patch.mock.calls).toEqual([
+        ['/gastos/1/ciclo', { cicloOverride: '2026-08' }],
+        ['/gastos/2/ciclo', { cicloOverride: '2026-08' }],
+      ]);
+      expect(onRowUpdated.mock.calls).toEqual([[moved]]);
+      rerender(<ModalCiclosTarjeta rows={[moved, ...rows.slice(1)]} onRowUpdated={onRowUpdated} />);
+      expect(screen.queryByText('Primero')).not.toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: /Segundo/ })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: /Tercero/ })).not.toBeChecked();
+    } finally {
+      patch.mockRestore();
+    }
   });
 
   it('distribuye una compra en cuotas entre las facturaciones siguientes', () => {
