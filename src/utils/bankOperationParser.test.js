@@ -101,6 +101,20 @@ test('parses a BCP own-card payment email', () => {
   });
 });
 
+test.each([
+  ['VISA Infinite Sapphire', 'bcp_visa'],
+  ['AMEX Black LATAM Pass', 'bcp_amex'],
+])('reconoce %s y la cuenta BCP con la máscara pegada al nombre', (productName, cardType) => {
+  const email = SAMPLE
+    .replace('Pagado a **AMEX Black LATAM Pass**\n**** 0962', `Pagado a\n       ${productName}**** 1234`)
+    .replace('Desde **Cuenta digital**\n**** 5091', 'Desde\n       Cuenta digital**** 5678');
+
+  expect(parseBankOperation(email)).toMatchObject({
+    ok: true,
+    operation: { productName, cardType, cardLast4: '1234', sourceLast4: '5678' },
+  });
+});
+
 test('reconoce un pago IO directo de dólares a dólares', () => {
   const result = parseBankOperation(`Fecha y hora: **Sábado, 05 Septiembre 2026 - 01:52 P. M.**
 Empresa: **IO DE BCP**

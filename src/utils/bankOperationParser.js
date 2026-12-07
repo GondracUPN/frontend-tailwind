@@ -196,11 +196,11 @@ export function parseBankOperation(input) {
     ? (/US\$|USD|\$/i.test(chargedMatch[1]) && !/S\//i.test(chargedMatch[1]) ? 'USD' : 'PEN')
     : currency;
 
-  const paidToMatch = text.match(/Pagado\s+a\s+([^\n]+)(?:\n|\s)+(?:\*{2,}|X{2,})\s*(\d{4})/i);
+  const paidToMatch = text.match(/Pagado\s+a\s+([^\n]+?)\s*(?:\*{2,}|X{2,})\s*(\d{4})\b/i);
   const productName = paidToMatch?.[1]?.trim() || '';
   const cardLast4 = paidToMatch?.[2] || '';
   const cardType = cardTypeFromProduct(productName);
-  const sourceLast4 = text.match(/Desde\s+[^\n]+(?:\n|\s)+(?:\*{2,}|X{2,})\s*(\d{4})/i)?.[1] || '';
+  const sourceLast4 = text.match(/Desde\s+[^\n]+?\s*(?:\*{2,}|X{2,})\s*(\d{4})\b/i)?.[1] || '';
   const operationNumber = text.match(/N[uú]mero\s+de\s+operaci[oó]n\s+(\d{5,})/i)?.[1]
     || text.match(/operaci[oó]n[^\d]{0,30}(\d{5,})/i)?.[1]
     || '';
