@@ -10,6 +10,7 @@ const TIPO_CAMBIO = 3.7;
 const SELLERS = ['gonzalo', 'renato'];
 const SPLIT_VENDOR = 'ambos';
 const SPLIT_SHARE = 0.5;
+const INTEREST_LABEL = 'Intereses';
 
 const normalizeConcept = (c) => String(c || '').trim().toLowerCase().replace(/\s+/g, '_');
 const isInvestmentPanelConcept = (concept, categories = {}) => {
@@ -18,6 +19,7 @@ const isInvestmentPanelConcept = (concept, categories = {}) => {
 };
 const displayConcepto = (c, metodoPago = '') => {
   const n = normalizeConcept(c);
+  if (/^inter[eé]s(?:es)?$/.test(n)) return INTEREST_LABEL;
   if (n === 'bolsa') return 'Bolsa';
   if (n === 'inversion') return metodoPago === 'debito' ? 'Bolsa' : 'Inversion';
   return String(c || '').replace(/_/g, ' ');
@@ -294,6 +296,9 @@ export default function AnalisisGastos({ setVista }) {
       acc[key] = (acc[key] || 0) + toPen(r);
       return acc;
     }, {});
+  const { [INTEREST_LABEL]: interestSubtotal, ...otherLifeConcepts } = byConceptVida;
+  const lifeConceptBreakdown = sumValues(otherLifeConcepts);
+  if (interestSubtotal !== undefined) lifeConceptBreakdown.push([INTEREST_LABEL, interestSubtotal]);
   const investmentMovs = useMemo(
     () => gastosSolo.filter((r) => isInvestmentPanelConcept(r.concepto, conceptCategories)),
     [gastosSolo, conceptCategories],
@@ -1082,10 +1087,10 @@ export default function AnalisisGastos({ setVista }) {
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border shadow-sm p-4">
+              <section aria-labelledby="gastos-vida-heading" className="bg-white rounded-xl border shadow-sm p-4">
                 <div className="flex items-center justify-between mb-3">
                   <div>
-                    <h3 className="font-semibold text-gray-800">Gastos de vida</h3>
+                    <h3 id="gastos-vida-heading" className="font-semibold text-gray-800">Gastos de vida</h3>
                     <span className="text-xs text-gray-500">Incluye debito y credito (sin inversion, bolsa ni envios)</span>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -1104,12 +1109,12 @@ export default function AnalisisGastos({ setVista }) {
                     </button>
                   </div>
                 </div>
-                {sumValues(byConceptVida).length === 0 ? (
+                {lifeConceptBreakdown.length === 0 ? (
                   <div className="text-sm text-gray-500">Sin datos en el mes.</div>
                 ) : (
                   <ul className="space-y-2 text-sm">
-                    {sumValues(byConceptVida).map(([k, v]) => (
-                      <li key={`vida-${k}`}>
+                    {lifeConceptBreakdown.map(([k, v]) => (
+                      <li key={`vida-${k}`} className={k === INTEREST_LABEL ? 'border-t border-gray-200 pt-2' : undefined}>
                         <button
                           type="button"
                           onClick={() => setVidaConceptDetail(k)}
@@ -1123,9 +1128,9 @@ export default function AnalisisGastos({ setVista }) {
                   </ul>
                 )}
                 <div className="mt-3 text-xs text-gray-500">
-                  Movs: {gastosVidaMovs.length} \u00b7 Total S/ {gastosVidaPen.toFixed(2)}
+                  Movs: {gastosVidaMovs.length} · Total S/ {gastosVidaPen.toFixed(2)}
                 </div>
-              </div>
+              </section>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
