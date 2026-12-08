@@ -508,6 +508,58 @@ test('cargos IO se cotejan con pagos a tarjeta y otros gastos guardados del per�
   expect(comparison.pairs.map((pair) => pair.target?.id)).toEqual([81, 82]);
 });
 
+test('importa un gasto de débito con el concepto del catálogo y ofrece Gusto una sola vez', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = jest.fn(async () => ({ ok: true, json: async () => [] }));
+  localStorage.setItem('token', 'test-token');
+  createExpenseWithDuplicateCheck.mockResolvedValue({ id: 101 });
+  try {
+    const { getByRole } = render(<ModalGastoCreditoMasivo mode="debito" initialDebitView="gastos" userId={1}
+      expenseConcepts={[
+        { value: 'gustos', label: 'gusto', appliesDebit: true },
+        { value: 'mantenimiento', label: 'Mantenimiento', appliesDebit: true },
+        { value: 'solo_credito', label: 'Solo crédito', appliesDebit: false },
+      ]} />);
+    fireEvent.change(screen.getByLabelText('Líneas de gastos'), { target: { value: 'Mantenimiento | PEN | 45 | 23/08/2026 | Compra' } });
+    const select = await screen.findByRole('combobox', { name: 'Tipo de gasto 1' });
+    expect(select).toHaveValue('mantenimiento');
+    expect(Array.from(select.options).filter((option) => /^gustos?$/i.test(option.text))).toHaveLength(1);
+    expect(Array.from(select.options).map((option) => option.value)).toEqual(expect.arrayContaining(['comida', 'gusto', 'itf', 'pago_tarjeta', 'mantenimiento']));
+    expect(select.querySelector('option[value="solo_credito"]')).toBeNull();
+    fireEvent.click(getByRole('button', { name: 'Guardar masivo' }));
+    await waitFor(() => expect(createExpenseWithDuplicateCheck).toHaveBeenCalledWith(expect.objectContaining({ concepto: 'mantenimiento', metodoPago: 'debito' }), expect.any(Object)));
+  } finally {
+    global.fetch = originalFetch;
+    localStorage.removeItem('token');
+  }
+});
+
+test('pide el nombre al cambiar un cargo de débito a Préstamo y lo guarda junto al movimiento', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = jest.fn(async () => ({ ok: true, json: async () => [] }));
+  localStorage.setItem('token', 'test-token');
+  createExpenseWithDuplicateCheck.mockResolvedValue({ id: 70 });
+  try {
+    render(<ModalGastoCreditoMasivo mode="debito" initialDebitView="gastos" userId={1}
+      expenseConcepts={[{ value: 'prestamos', label: 'prestamos', appliesDebit: true }]} />);
+    fireEvent.change(screen.getByLabelText('Líneas de gastos'), { target: { value: 'gusto | PEN | 100 | 07/12/2026 | Transferencia' } });
+    const select = await screen.findByRole('combobox', { name: 'Tipo de gasto 1' });
+    expect(Array.from(select.options).filter((option) => /pr[eé]stamos?/i.test(option.label))).toHaveLength(1);
+    fireEvent.change(select, { target: { value: 'prestamo_cliente' } });
+    const name = await screen.findByRole('textbox', { name: 'A quién le prestaste, línea 1' });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar masivo' }));
+    expect(screen.getByText('Línea 1: indica a quién le prestaste.')).toBeInTheDocument();
+    fireEvent.change(name, { target: { value: ' Jorge ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar masivo' }));
+    await waitFor(() => expect(createExpenseWithDuplicateCheck).toHaveBeenCalledWith(expect.objectContaining({
+      concepto: 'prestamo_cliente', prestamoPersona: 'Jorge', metodoPago: 'debito', monto: 100,
+    }), expect.any(Object)));
+  } finally {
+    global.fetch = originalFetch;
+    localStorage.removeItem('token');
+  }
+});
+
 test('el botón junto a la contraseña permite comparar y guardar gastos de débito', async () => {
   const originalFetch = global.fetch;
   const item = (str, x, y) => ({ str, transform: [1, 0, 0, 1, x, y] });

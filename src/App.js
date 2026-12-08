@@ -989,24 +989,22 @@ function AuthenticatedApp() {
     try {
       const fecha = parseEshopexFecha(row?.fechaRecepcion || '');
       const peso = parseEshopexPeso(row?.peso || '');
-      const currentValor = producto?.valor || {};
       const payload = {
         trackingEshop: code,
         estatusEsho: String(row?.estado || '').trim(),
       };
       if (fecha) payload.fechaRecepcion = fecha;
       await api.put(`/tracking/producto/${productoId}`, payload);
-      if (peso != null) {
-        await api.patch(`/productos/${productoId}`, {
-          valor: {
-            valorProducto: currentValor?.valorProducto,
-            valorDec: currentValor?.valorDec,
-            peso,
-            fechaCompra: currentValor?.fechaCompra,
-          },
-        });
+      let updated = null;
+      if (peso != null && producto.valor) {
+        const result = await api.patch(`/productos/${productoId}`, { valor: { peso }, recalcularEnvio: true });
+        updated = result?.data ?? result;
       }
-      await refreshProductosGlobal();
+      const refreshed = await refreshProductosGlobal();
+      if (updated?.id) {
+        const group = updated.envioGrupoId && refreshed?.filter((item) => item.envioGrupoId === updated.envioGrupoId);
+        window.dispatchEvent(new CustomEvent('productos-updated', { detail: { producto: updated, ...(group?.length ? { productos: group } : {}) } }));
+      }
       setEshopexVincularOpen(false);
     } catch (err) {
       console.error(err);

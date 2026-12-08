@@ -1,3 +1,7 @@
+// Préstamos a clientes: movimientos de capital (ni gasto de vida ni ingreso).
+export const LOAN_TO_CLIENT = 'prestamo_cliente';
+export const LOAN_RETURN = 'devolucion_prestamo';
+
 export const EXPENSE_CATEGORY_OPTIONS = [
   { value: 'life', label: 'Gasto de vida' },
   { value: 'income', label: 'Ingreso' },
@@ -10,6 +14,16 @@ export const EXPENSE_CATEGORY_OPTIONS = [
 
 export const normalizeExpenseConcept = (concept) =>
   String(concept || '').trim().toLowerCase().replace(/\s+/g, '_');
+
+export const normalizeDebitConcept = (concept) => {
+  const value = normalizeExpenseConcept(concept);
+  return value === 'gustos' ? 'gusto' : value === 'ingresos' ? 'ingreso' : value;
+};
+
+export const isLoanToClientConcept = (concept) => {
+  const value = normalizeExpenseConcept(concept);
+  return [LOAN_TO_CLIENT, 'prestamo', 'préstamo', 'prestamos', 'préstamos'].includes(value);
+};
 
 export const normalizeExpenseCategory = (category) => {
   const value = String(category || '').trim().toLowerCase();
@@ -29,7 +43,7 @@ export const buildExpenseConceptCategoryMap = (items) => {
 export const getExpenseConceptCategory = (concept, categories = {}) => {
   const n = normalizeExpenseConcept(concept);
   if (!n) return 'life';
-  if (n === 'devolucion_venta') return 'other';
+  if (n === 'devolucion_venta' || isCapitalMovementConcept(n)) return 'other';
   if (n === 'cuota_prestamo') return 'debt';
   if (categories[n]) return normalizeExpenseCategory(categories[n]);
   if (n === 'ingreso' || n === 'cashback') return 'income';
@@ -39,6 +53,11 @@ export const getExpenseConceptCategory = (concept, categories = {}) => {
   if (n === 'pago_tarjeta') return 'card_payment';
   return 'life';
 };
+
+export const isCapitalMovementConcept = (concept) => isLoanToClientConcept(concept) || isLoanReturnConcept(concept);
+
+/** Devolución de un préstamo a cliente: entra al saldo del banco sin ser ingreso. */
+export const isLoanReturnConcept = (concept) => normalizeExpenseConcept(concept) === LOAN_RETURN;
 
 export const isIncomeExpenseConcept = (concept, categories = {}) =>
   getExpenseConceptCategory(concept, categories) === 'income';

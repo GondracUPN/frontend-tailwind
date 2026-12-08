@@ -369,8 +369,15 @@ export default function Productos({ setVista, setAnalisisBack }) {
     const handleExternalProductUpdate = (event) => {
       const updated = event?.detail?.producto;
       const deletedId = Number(event?.detail?.deletedId || 0);
+      const group = event?.detail?.productos;
       if (!updated?.id && !deletedId) return;
       setProductos((current) => {
+        if (Array.isArray(group) && group.length) {
+          const changed = new Map(group.map((product) => [product.id, product]));
+          const next = current.map((item) => changed.get(item.id) || item).filter((item) => !item.soloInventario);
+          writeCache(next, ventasRef.current, resumenRef.current, adelantosRef.current);
+          return next;
+        }
         const exists = updated?.id && current.some((item) => item.id === updated.id);
         const next = deletedId || updated?.soloInventario
           ? current.filter((item) => item.id !== (deletedId || updated.id))
@@ -1711,25 +1718,18 @@ const confirmAction = async () => {
     try {
       const fecha = parseEshopexFecha(row?.fechaRecepcion || '');
       const peso = parseEshopexPeso(row?.peso || '');
-      const currentValor = producto?.valor || {};
       const payload = {
         trackingEshop: code,
         estatusEsho: normalizeCargaStatus(row?.estado || ''),
       };
       if (fecha) payload.fechaRecepcion = fecha;
       const res = await api.put(`/tracking/producto/${productoId}`, payload);
-      if (peso != null) {
-        await api.patch(`/productos/${productoId}`, {
-          valor: {
-            valorProducto: currentValor?.valorProducto,
-            valorDec: currentValor?.valorDec,
-            peso,
-            fechaCompra: currentValor?.fechaCompra,
-          },
-        });
+      if (peso != null && producto.valor) {
+        const updated = await api.patch(`/productos/${productoId}`, { valor: { peso }, recalcularEnvio: true });
+        applyProductoUpdate(updated?.data ?? updated, { closeModal: false });
+      } else {
+        applyTrackingUpdate(productoId, res?.data ?? res);
       }
-      const updated = res?.data ?? res;
-      applyTrackingUpdate(productoId, updated);
       await refreshProductos({ force: true, useCache: false, silent: true });
       setEshopexVincularOpen(false);
     } catch (err) {
@@ -2541,7 +2541,7 @@ const confirmAction = async () => {
             return next;
           });
         }
-        if (extraLinks.length) scheduleProductosRefresh();
+        if (extraLinks.length || (payload.valor && (target?.envioGrupoId || updated?.envioGrupoId))) scheduleProductosRefresh();
       },
       onError: () => markSaving(false),
     });

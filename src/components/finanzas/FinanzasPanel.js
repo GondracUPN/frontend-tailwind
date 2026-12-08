@@ -26,7 +26,7 @@ const CATEGORIA_LABEL = Object.fromEntries(CATEGORIAS.filter(([v]) => v));
 const FLUJO_LABEL = {
   cobro_cliente: 'Cobros de clientes', liquidacion: 'Liquidaciones de pasarelas', devolucion_cliente: 'Devoluciones a clientes',
   contracargo: 'Contracargos', reembolso_recibido: 'Reembolsos recuperados', compra: 'Compras de inventario', gasto: 'Gastos',
-  pago_tarjeta: 'Pagos de tarjetas', otros_ingresos: 'Otros ingresos', ajuste: 'Ajustes',
+  pago_tarjeta: 'Pagos de tarjetas', otros_ingresos: 'Otros ingresos', prestamo_cliente: 'Préstamos a clientes', ajuste: 'Ajustes',
 };
 const CLASIF_LABEL = Object.fromEntries(CLASIFICACIONES_GASTO);
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];

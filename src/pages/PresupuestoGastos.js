@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { API_URL } from '../api';
 import LoginGastos from './LoginGastos';
 import { buildExpenseConceptCategoryMap, isLifeExpenseConcept } from '../utils/expenseConcepts';
+import { getExpenseConcepts } from '../services/expenseConceptCatalog';
 
 const readSessionUser = () => {
   try { return JSON.parse(localStorage.getItem('user') || 'null'); } catch { return null; }
@@ -55,23 +56,16 @@ export default function PresupuestoGastos({ setVista }) {
         const token = session.token;
         const userIdParam = user?.role === 'admin' && targetUserId ? `?userId=${encodeURIComponent(String(targetUserId))}` : '';
         const gastosUrl = user?.role === 'admin' ? `${API_URL}/gastos/all${userIdParam}` : `${API_URL}/gastos`;
-        const [res, catalogRes] = await Promise.all([
+        const [res, catalog] = await Promise.all([
           fetch(gastosUrl, {
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
           }),
-          fetch(`${API_URL}/catalog/expense-concepts`, {
-            headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          }).catch(() => null),
+          getExpenseConcepts({ userId: user?.role === 'admin' && String(targetUserId) !== String(user.id) ? targetUserId : undefined }).catch(() => []),
         ]);
         if (!res.ok) throw new Error(`GET ${gastosUrl} -> ${await res.text()}`);
         const data = await res.json();
         setRows(Array.isArray(data) ? data : []);
-        if (catalogRes?.ok) {
-          const catalog = await catalogRes.json();
-          setConceptCategories(buildExpenseConceptCategoryMap(catalog));
-        } else {
-          setConceptCategories({});
-        }
+        setConceptCategories(buildExpenseConceptCategoryMap(catalog));
       } catch (e) {
         console.error('[PresupuestoGastos] load error', e);
         setErr('No se pudieron cargar los gastos.');

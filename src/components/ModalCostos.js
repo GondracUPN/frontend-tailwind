@@ -3,6 +3,9 @@ import React, { useState, useEffect } from 'react';
 import api from '../api';
 import ModalCloseButton from './ModalCloseButton';
 
+const SHIPPING_FIELDS = ['costoEnvio', 'costoEnvioProrrateado'];
+const RATE_FIELDS = ['peso', 'valorDec', 'fechaCompra'];
+
 export default function ModalCostos({ producto, onClose, onSaved }) {
   const [form, setForm] = useState({
     valorProducto: '',
@@ -13,9 +16,23 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
     costoEnvioProrrateado: '',
     tracking:       '',
   });
+  const [manual, setManual] = useState({});
+  const [quote, setQuote] = useState(null);
+  const savedValue = producto?.valor;
+  const rateChanged = Boolean(savedValue && (
+    Number(form.peso) !== Number(savedValue.peso)
+    || Number(form.valorDec) !== Number(savedValue.valorDec)
+    || form.fechaCompra !== String(savedValue.fechaCompra ?? '').slice(0, 10)
+  ));
+  const quoteUrl = rateChanged && form.peso !== '' && form.valorDec !== '' && form.valorProducto !== '' && form.fechaCompra
+    ? `/productos/${producto.id}/cotizar-envio?${new URLSearchParams({
+        peso: form.peso, valorDec: form.valorDec, valorProducto: form.valorProducto, fechaCompra: form.fechaCompra,
+      })}`
+    : '';
 
   useEffect(() => {
     if (!producto) return;
+    setManual({});
     const v = producto.valor || {};
     setForm({
       valorProducto: v.valorProducto ?? '',
@@ -28,6 +45,20 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
     });
   }, [producto]);
 
+  useEffect(() => {
+    if (!quoteUrl) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const costs = await api.get(quoteUrl, { signal: controller.signal });
+        if (!controller.signal.aborted) setQuote({ url: quoteUrl, costs });
+      } catch {
+        if (!controller.signal.aborted) setQuote({ url: quoteUrl, costs: null });
+      }
+    }, 200);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [quoteUrl]);
+
   if (!producto) return null;
 
   const accessoryStock = String(producto.tipo || '').toLowerCase() === 'accesorios';
@@ -35,18 +66,29 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
   const averageUsd = Number(form.valorProducto || 0) / purchasedUnits;
   const averagePen = Number(producto.valor?.costoTotalProrrateado ?? producto.valor?.costoTotal ?? 0) / purchasedUnits;
 
-  const onChange = (f,v) => setForm(fm => ({ ...fm, [f]: v }));
+  const onChange = (field, value) => {
+    setForm((current) => ({ ...current, [field]: value }));
+    if (RATE_FIELDS.includes(field)) setManual({});
+    else if (SHIPPING_FIELDS.includes(field)) setManual((current) => ({ ...current, [field]: value !== '' }));
+  };
+
+  const shippingValue = (field) => {
+    if (!SHIPPING_FIELDS.includes(field) || manual[field]) return form[field];
+    if (!rateChanged) return savedValue?.[field] ?? savedValue?.costoEnvio ?? '';
+    if (quoteUrl && quote?.url === quoteUrl && quote.costs?.[field] != null) return Number(quote.costs[field]).toFixed(2);
+    return '';
+  };
 
   const handleSave = async () => {
   try {
     const payload = {
       valor: {
-        valorProducto: form.valorProducto,
-        valorDec:       form.valorDec,
-        peso:           form.peso,
+        valorProducto: Number(form.valorProducto),
+        valorDec:       Number(form.valorDec),
+        peso:           Number(form.peso),
         fechaCompra:    form.fechaCompra,
-        costoEnvio:     form.costoEnvio,
-        ...(producto.envioGrupoId ? { costoEnvioProrrateado: form.costoEnvioProrrateado } : {}),
+        ...(manual.costoEnvio ? { costoEnvio: Number(form.costoEnvio) } : {}),
+        ...(producto.envioGrupoId && manual.costoEnvioProrrateado ? { costoEnvioProrrateado: Number(form.costoEnvioProrrateado) } : {}),
       }
     };
     const updated = await api.patch(`/productos/${producto.id}`, payload);
@@ -84,7 +126,8 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
                 id={`costos-${field}`}
                 type={field==='fechaCompra' ? 'date' : field==='tracking' ? 'text' : 'number'}
                 className="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-                value={form[field]}
+                value={shippingValue(field)}
+                placeholder={SHIPPING_FIELDS.includes(field) && rateChanged ? 'Se calcula al guardar' : undefined}
                 onChange={e => onChange(field, e.target.value)}
               />
             </div>

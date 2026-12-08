@@ -120,12 +120,7 @@ const inRange = (date, start, end, endExclusive = false) => {
   return t >= start.getTime() && (endExclusive ? t < end.getTime() : t <= end.getTime());
 };
 const fmtDate = (d) =>
-  d.toLocaleDateString('es-PE', {
-    weekday: 'short',
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
+  `${pad(d.getDate())} ${MONTHS[d.getMonth()].slice(0, 3).toLowerCase()} .${d.getFullYear()}`;
 const fmtPen = (value) => `S/ ${Number(value || 0).toFixed(2)}`;
 const fmtUsd = (value) => `$ ${Number(value || 0).toFixed(2)}`;
 
@@ -592,13 +587,9 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
   );
 
   const cardKeys = useMemo(() => {
-    const set = new Set();
-    cards.forEach((c) => {
-      const card = c?.tipo || c?.type;
-      if (card) set.add(card);
-    });
-    creditRows.forEach((g) => g.tarjeta && set.add(g.tarjeta));
-    return Array.from(set.values()).filter(Boolean).sort();
+    const registered = new Set(cards.map((card) => card?.tipo || card?.type).filter(Boolean));
+    const historical = new Set(creditRows.map((row) => row.tarjeta).filter((card) => card && !registered.has(card)));
+    return [...registered, ...[...historical].sort()];
   }, [cards, creditRows]);
 
   const allocatedCycles = useMemo(() => {
@@ -712,7 +703,7 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
             <h3 className="text-xl font-semibold">Pagos por ciclo de facturacion</h3>
             <p className="text-sm text-gray-600">Calcula lo usado segun el periodo de compras y la fecha limite de pago.</p>
           </div>
-          <button className="text-gray-500 hover:text-gray-800" onClick={onClose}>x</button>
+          <button type="button" aria-label="Cerrar pagos por ciclo" className="text-gray-500 hover:text-gray-800" onClick={onClose}>x</button>
         </div>
 
         <div className="max-h-[78vh] overflow-auto p-5 space-y-5">
@@ -765,7 +756,7 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
               <div className="text-xs text-gray-500">TC referencial {TIPO_CAMBIO}</div>
             </div>
             <div className="overflow-x-auto">
-              <table className="min-w-[980px] w-full text-sm">
+              <table aria-label="Ciclos por tarjeta" className="min-w-[980px] w-full text-sm">
                 <thead className="bg-white text-left text-gray-600">
                   <tr>
                     <th className="p-2">Tarjeta</th>
@@ -795,7 +786,9 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
                           Editar fechas
                         </button>}
                       </td>
-                      <td className="p-2">{row.cycle ? fmtDate(row.cycle.due) : '-'}</td>
+                      <td className="whitespace-nowrap p-2">
+                        {row.cycle ? <time dateTime={ymd(row.cycle.due)}>{fmtDate(row.cycle.due)}</time> : '-'}
+                      </td>
                       <td className="p-2 text-right">
                         <div className="font-semibold">{fmtPen(row.usedPen)}</div>
                         <div className="text-xs text-gray-500">

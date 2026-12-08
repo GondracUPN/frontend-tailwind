@@ -48,6 +48,7 @@ describe('ModalCiclosTarjeta', () => {
     try {
       render(<ModalCiclosTarjeta cards={[{ id: 7, tipo: 'bcp_amex' }]} onStatementSaved={onStatementSaved} />);
       fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-12' } });
+      expect(screen.getByText('21 dic .2026')).toHaveAttribute('datetime', '2026-12-21');
       fireEvent.click(screen.getByRole('button', { name: 'Editar fechas' }));
       fireEvent.change(screen.getByLabelText('Inicio'), { target: { value: '2026-10-23' } });
       fireEvent.change(screen.getByLabelText('Cierre'), { target: { value: '2026-11-22' } });

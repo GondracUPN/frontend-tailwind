@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import api, { API_URL } from '../api';
 import CloseX from './CloseX';
 import { createExpenseWithDuplicateCheck, ExpenseDuplicateCancelledError } from '../utils/createExpense';
-import { isCardRefundExpense, visibleExpenseDetail } from '../utils/expenseConcepts';
+import { isCapitalMovementConcept, isCardRefundExpense, isLoanReturnConcept, isLoanToClientConcept, LOAN_TO_CLIENT, normalizeDebitConcept, visibleExpenseDetail } from '../utils/expenseConcepts';
 import * as XLSX from 'xlsx';
 import * as pdfjsLib from 'pdfjs-dist/webpack';
 
@@ -19,7 +19,7 @@ const CREDIT_CONCEPTS = [
   'reinicio',
   'cashback',
 ];
-const DEBIT_EXPENSE_CONCEPTS = ['comida', 'gusto', 'itf', 'retiro_agente', 'gastos_recurrentes', 'transporte', 'pago_envios', 'bolsa', 'pago_tarjeta'];
+const DEBIT_EXPENSE_CONCEPTS = ['comida', 'gusto', 'itf', 'retiro_agente', 'gastos_recurrentes', 'transporte', 'pago_envios', 'bolsa', 'pago_tarjeta', LOAN_TO_CLIENT];
 const DEBIT_BANKS = [
   { value: 'bcp', label: 'BCP' },
   { value: 'interbank', label: 'Interbank' },
@@ -81,10 +81,12 @@ const classifyExpenseConcept = (description) => {
   return 'gusto';
 };
 
-const toConceptApi = (raw, mode = 'credito') => {
+const toConceptApi = (raw, mode = 'credito', options = []) => {
+  if (mode === 'debito_gastos' && isLoanToClientConcept(raw)) return LOAN_TO_CLIENT;
   const key = normalizeText(raw);
   const mapped = CONCEPT_ALIASES[key] || key.replace(/\s+/g, '_');
-  return (mode === 'debito_gastos' ? DEBIT_EXPENSE_CONCEPTS : CREDIT_CONCEPTS).includes(mapped) ? mapped : null;
+  if ((mode === 'debito_gastos' ? DEBIT_EXPENSE_CONCEPTS : CREDIT_CONCEPTS).includes(mapped)) return mapped;
+  return options.find((option) => option.value === mapped || normalizeText(option.label) === key)?.value || null;
 };
 
 const toMoneda = (raw) => {
@@ -453,7 +455,7 @@ const toIsoDate = (raw) => {
   return iso;
 };
 
-export const parseBulkRows = (text, mode = 'credito') => {
+export const parseBulkRows = (text, mode = 'credito', conceptOptions = []) => {
   let lines = String(text || '').split(/\r?\n/);
   // Excel/Sheets pega TSV, mientras Interbank entrega CSV. XLSX interpreta
   // correctamente comillas, comas internas y ambos delimitadores.
@@ -487,7 +489,7 @@ export const parseBulkRows = (text, mode = 'credito') => {
       ? (isPaymentMovement(parts[0]) ? 'pago_tarjeta' : ['ingreso', 'ingresos'].includes(normalizeText(parts[0])) ? 'ingreso' : null)
       : mode === 'debito'
       ? (isPaymentMovement(parts[0]) ? 'pago_tarjeta' : null)
-      : toConceptApi(parts[0], mode);
+      : toConceptApi(parts[0], mode, conceptOptions);
     if (!inputConcept) {
       errors.push(`Linea ${idx + 1}: concepto invalido "${parts[0]}".`);
       return;
@@ -523,7 +525,7 @@ export const parseBulkRows = (text, mode = 'credito') => {
     }
     const concept = mode === 'debito_abonos' ? inputConcept : mode === 'debito' ? 'pago_tarjeta'
       : mode !== 'debito_gastos' && isRefundMovement(notas) ? 'cashback'
-      : inputConcept !== 'cashback' && isTransportExpenseDescription(notas) ? 'transporte'
+      : inputConcept !== 'cashback' && inputConcept !== LOAN_TO_CLIENT && isTransportExpenseDescription(notas) ? 'transporte'
       : inputConcept;
     if (concept === 'gusto' && !notas) {
       errors.push(`Linea ${idx + 1}: para concepto "gusto" la nota es obligatoria.`);
@@ -629,11 +631,13 @@ export const compareBulkExpenses = (importedRows, savedRows, card, mode = 'credi
     ? normalizeText(row.metodoPago) === 'debito'
       && normalizeText(row.moneda) === 'pen'
       && (isSavedCardPayment(row)
-        || (['ingreso', 'ingresos'].includes(normalizeText(row.concepto))
+        || ((normalizeDebitConcept(row.concepto) === 'ingreso' || isLoanReturnConcept(row.concepto))
           && normalizeText(row.tarjeta).replace(/[^a-z0-9]/g, '') === normalizedCard))
     : mode === 'debito_gastos'
     ? normalizeText(row.metodoPago) === 'debito'
       && !['ingreso', 'ingresos', 'cashback'].includes(normalizeText(row.concepto))
+      && !isLoanReturnConcept(row.concepto)
+      && (!isLoanToClientConcept(row.concepto) || normalizeText(row.tarjeta) === normalizedCard)
     : normalizeText(row.metodoPago) === mode
       && (mode !== 'debito' || normalizeText(row.concepto) === 'pago_tarjeta')
       && normalizeText(mode === 'debito' ? row.tarjetaPago : row.tarjeta).replace(/[^a-z0-9]/g, '') === normalizedCard))
@@ -645,10 +649,11 @@ export const compareBulkExpenses = (importedRows, savedRows, card, mode = 'credi
     const matchingIndexes = candidates.map((target, candidateIndex) => ({ target, candidateIndex }))
       .filter(({ target, candidateIndex }) => !used.has(candidateIndex)
         && (mode !== 'debito_gastos' || source.concepto !== 'pago_tarjeta' || isSavedCardPayment(target))
+        && (mode !== 'debito_gastos' || source.concepto !== LOAN_TO_CLIENT || isLoanToClientConcept(target.concepto))
         && (mode !== 'debito_abonos' || (source.moneda === 'PEN'
           && (source.concepto === 'pago_tarjeta'
             ? isSavedCardPayment(target)
-            : ['ingreso', 'ingresos'].includes(normalizeText(target.concepto)))))
+            : normalizeDebitConcept(target.concepto) === 'ingreso' || isLoanReturnConcept(target.concepto))))
         && (mode === 'credito'
           ? (source.concepto === 'cashback') === isSavedRefund(target)
           : source.concepto !== 'cashback' || normalizeText(target.concepto) === 'cashback')
@@ -718,9 +723,10 @@ const CONCEPT_LABELS = {
   deuda_cuotas: 'Deuda en cuotas', gastos_recurrentes: 'Gastos recurrentes', desgravamen: 'Desgravamen', intereses: 'Intereses',
   transporte: 'Transporte', reinicio: 'Reinicio', cashback: 'Cashback / reembolso',
   itf: 'ITF', retiro_agente: 'Retiro agente', bolsa: 'Bolsa', pago_tarjeta: 'Pago a tarjeta',
+  [LOAN_TO_CLIENT]: 'Préstamo',
 };
 
-function ExpenseComparisonRows({ comparison, reviewed, setReviewed, conceptOverrides, setConceptOverrides, conceptOptions, mode, exchangeRates, setExchangeRates }) {
+function ExpenseComparisonRows({ comparison, reviewed, setReviewed, conceptOverrides, setConceptOverrides, conceptOptions, mode, exchangeRates, setExchangeRates, loanNames, setLoanNames }) {
   return comparison.displayRows.map((displayRow, index) => {
     const { imported, saved, matched } = displayRow;
     const importedKey = `imported-${displayRow.sourceIndex ?? index}`;
@@ -758,6 +764,15 @@ function ExpenseComparisonRows({ comparison, reviewed, setReviewed, conceptOverr
               {!checked && mode !== 'debito_abonos' && imported.concepto !== 'cashback' && <select aria-label={`Tipo de gasto ${index + 1}`} value={conceptOverrides[displayRow.sourceIndex] || imported.concepto} onClick={(event) => event.stopPropagation()} onChange={(event) => setConceptOverrides((current) => ({ ...current, [displayRow.sourceIndex]: event.target.value }))} className="mt-1 rounded border border-gray-300 bg-white px-1.5 py-1 text-[11px] text-gray-800">
                 {conceptOptions.map((concept) => <option key={concept.value} value={concept.value}>{concept.label}</option>)}
               </select>}
+              {!checked && mode === 'debito_gastos' && imported.concepto === LOAN_TO_CLIENT && (
+                <label className="mt-2 block text-xs font-medium text-gray-700" onClick={(event) => event.stopPropagation()}>
+                  A quién le prestaste
+                  <input aria-label={`A quién le prestaste, línea ${displayRow.sourceIndex}`} maxLength={80}
+                    value={loanNames[displayRow.sourceIndex] || ''}
+                    onChange={(event) => setLoanNames((current) => ({ ...current, [displayRow.sourceIndex]: event.target.value }))}
+                    className="mt-1 block w-full max-w-52 rounded border border-gray-300 px-2 py-1" />
+                </label>
+              )}
             </div>
           </div>}
         </td>
@@ -791,7 +806,7 @@ const suggestedPaymentCard = (note, cards) => {
   return matches.length === 1 ? (matches[0].type || matches[0].tipo || matches[0].label || matches[0].name || '') : '';
 };
 
-export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_ROWS, expenseConcepts = [], mode = 'credito', onClose, onSaved, onStatementSaved }) {
+export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_ROWS, expenseConcepts = [], mode = 'credito', initialDebitView = 'pagos', onClose, onSaved, onStatementSaved }) {
   const [cards, setCards] = useState([]);
   const [systemRows, setSystemRows] = useState(null);
   const [loadingSystemRows, setLoadingSystemRows] = useState(true);
@@ -809,9 +824,10 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
   const [draggingFile, setDraggingFile] = useState(false);
   const [reviewed, setReviewed] = useState({});
   const [conceptOverrides, setConceptOverrides] = useState({});
+  const [loanNames, setLoanNames] = useState({});
   const [paymentCards, setPaymentCards] = useState({});
   const [exchangeRates, setExchangeRates] = useState({});
-  const [debitView, setDebitView] = useState('pagos');
+  const [debitView, setDebitView] = useState(initialDebitView);
   const activeMode = mode === 'debito' ? (debitView === 'gastos' ? 'debito_gastos' : debitView === 'abonos' ? 'debito_abonos' : 'debito') : mode;
   const tarjeta = cardSelection || cardValue(pdfCreditCard
     ? cards.find((card) => cardValue(card) === pdfCreditCard)
@@ -832,9 +848,12 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
     if (activeMode === 'debito') return [{ value: 'pago_tarjeta', label: 'Pago a tarjeta' }];
     if (activeMode === 'debito_abonos') return [{ value: 'ingreso', label: 'Ingreso' }, { value: 'pago_tarjeta', label: 'Pago a tarjeta' }];
     const options = (activeMode === 'debito_gastos' ? DEBIT_EXPENSE_CONCEPTS : CREDIT_CONCEPTS).map((value) => ({ value, label: CONCEPT_LABELS[value] || value }));
-    (Array.isArray(expenseConcepts) ? expenseConcepts : []).filter((item) => activeMode === 'debito_gastos' ? item?.appliesDebit !== false : item?.appliesCredit !== false).forEach((item) => {
-      const value = String(item?.value || '').trim();
-      if (!value || options.some((option) => option.value === value)) return;
+    const debit = activeMode === 'debito_gastos';
+    (Array.isArray(expenseConcepts) ? expenseConcepts : []).filter((item) => debit ? item?.appliesDebit : item?.appliesCredit !== false).forEach((item) => {
+      const value = debit ? normalizeDebitConcept(item?.value) : String(item?.value || '').trim();
+      const labelKey = debit ? normalizeDebitConcept(item?.label) : '';
+      if (!value || (debit && (['ingreso', 'cashback'].includes(value) || isCapitalMovementConcept(value) || isLoanToClientConcept(labelKey)))
+        || options.some((option) => option.value === value || (debit && normalizeDebitConcept(option.label) === labelKey))) return;
       options.push({ value, label: String(item?.label || value) });
     });
     return options;
@@ -888,7 +907,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
     return () => { alive = false; };
   }, [userId, currentUser]);
 
-  const preview = useMemo(() => parseBulkRows(bulkText, activeMode), [bulkText, activeMode]);
+  const preview = useMemo(() => parseBulkRows(bulkText, activeMode, conceptOptions), [bulkText, activeMode, conceptOptions]);
   const effectiveRows = useMemo(() => ['debito_abonos', 'debito_gastos'].includes(activeMode)
     ? preview.rows.map((row) => ({ ...row, body: { ...row.body, concepto: conceptOverrides[row.lineNumber] || row.body.concepto } }))
     : preview.rows, [preview.rows, activeMode, conceptOverrides]);
@@ -915,6 +934,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
         setFileName(file.name);
         setReviewed({});
         setConceptOverrides({});
+        setLoanNames({});
         setPaymentCards({});
         setExchangeRates({});
         return;
@@ -928,6 +948,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
       setFileName(file.name);
       setReviewed({});
       setConceptOverrides({});
+      setLoanNames({});
       setPaymentCards({});
       setExchangeRates({});
     } catch (loadError) {
@@ -944,6 +965,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
     setFileName('');
     setReviewed({});
     setConceptOverrides({});
+    setLoanNames({});
     setPaymentCards({});
     setExchangeRates({});
     setError('');
@@ -995,15 +1017,13 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
     const token = localStorage.getItem('token');
     if (!token) return setError('No hay sesion.');
 
-    const parsed = parseBulkRows(bulkText, activeMode);
+    const parsed = preview;
     if (!parsed.rows.length) return setError('No hay lineas validas para guardar.');
     if (parsed.errors.length) {
       setError(parsed.errors.slice(0, 8).join('\n'));
       return;
     }
-    const rows = ['debito_abonos', 'debito_gastos'].includes(activeMode)
-      ? parsed.rows.map((row) => ({ ...row, body: { ...row.body, concepto: conceptOverrides[row.lineNumber] || row.body.concepto } }))
-      : parsed.rows;
+    const rows = effectiveRows;
     if (activeMode === 'debito_abonos' && rows.some((row) => row.body.concepto === 'pago_tarjeta') && !tarjeta) {
       return setError('Selecciona la tarjeta pagada para los pagos nuevos.');
     }
@@ -1019,6 +1039,9 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
     const missingPaymentCard = activeMode === 'debito_gastos' && rowsToSave.find((item) => item.body.concepto === 'pago_tarjeta'
       && !(paymentCards[item.lineNumber] || suggestedPaymentCard(item.body.notas, cards)));
     if (missingPaymentCard) return setError(`Línea ${missingPaymentCard.lineNumber}: selecciona la tarjeta pagada antes de guardar este cargo.`);
+    const unnamedLoan = activeMode === 'debito_gastos' && rowsToSave.find((item) => item.body.concepto === LOAN_TO_CLIENT
+      && !loanNames[item.lineNumber]?.trim());
+    if (unnamedLoan) return setError(`Línea ${unnamedLoan.lineNumber}: indica a quién le prestaste.`);
 
     setSaving(true);
     if (statementCardId) {
@@ -1050,7 +1073,8 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
             : activeMode === 'debito_gastos'
               ? item.body.concepto === 'pago_tarjeta'
                 ? { ...debitPaymentBody(item.body), metodoPago: 'debito', tarjeta: banco, tarjetaPago: paymentCards[item.lineNumber] || suggestedPaymentCard(item.body.notas, cards) }
-                : { ...item.body, metodoPago: 'debito', tarjeta: banco }
+                : { ...item.body, metodoPago: 'debito', tarjeta: banco,
+                  ...(item.body.concepto === LOAN_TO_CLIENT ? { prestamoPersona: loanNames[item.lineNumber].trim() } : {}) }
               : {
                 ...item.body,
                 concepto: item.body.concepto === 'cashback' ? 'cashback' : (conceptOverrides[item.lineNumber] || item.body.concepto),
@@ -1187,11 +1211,11 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
               aria-label={activeMode === 'debito' ? 'Líneas de pagos' : activeMode === 'debito_abonos' ? 'Líneas de abonos' : 'Líneas de gastos'}
               className="w-full min-h-[220px] border rounded px-3 py-2 font-mono text-sm"
               value={bulkText}
-              onChange={(e) => { setBulkText(e.target.value); setConceptOverrides({}); setPaymentCards({}); setExchangeRates({}); }}
+              onChange={(e) => { setBulkText(e.target.value); setConceptOverrides({}); setLoanNames({}); setPaymentCards({}); setExchangeRates({}); }}
               placeholder=""
             />
             <div className="text-xs text-gray-500">
-              Conceptos permitidos: {activeMode === 'debito' ? 'pago_tarjeta' : activeMode === 'debito_abonos' ? 'ingreso, pago_tarjeta' : activeMode === 'debito_gastos' ? DEBIT_EXPENSE_CONCEPTS.join(', ') : CREDIT_CONCEPTS.join(', ')}.
+              Conceptos permitidos: {conceptOptions.map(({ value }) => value).join(', ')}.
             </div>
           </div>
 
@@ -1217,7 +1241,25 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
                     {effectiveRows.map((r) => (
                       <tr key={`preview-${r.lineNumber}`} className="border-t">
                         <td className="py-1">{r.lineNumber}</td>
-                        <td className="py-1">{activeMode === 'debito_abonos' ? <select aria-label={`Tipo de abono línea ${r.lineNumber}`} value={r.body.concepto} onChange={(event) => setConceptOverrides((current) => ({ ...current, [r.lineNumber]: event.target.value }))} className="max-w-32 rounded border px-1 py-0.5"><option value="ingreso">Ingreso</option><option value="pago_tarjeta">Pago a tarjeta</option></select> : r.body.concepto}{activeMode === 'debito_gastos' && r.body.concepto === 'pago_tarjeta' && <select aria-label={`Tarjeta pagada línea ${r.lineNumber}`} value={paymentCards[r.lineNumber] || suggestedPaymentCard(r.body.notas, cards)} onChange={(event) => setPaymentCards((current) => ({ ...current, [r.lineNumber]: event.target.value }))} className="mt-1 block max-w-36 rounded border px-1 py-0.5"><option value="">Elegir tarjeta pagada</option>{cards.map((card) => <option key={cardValue(card)} value={cardValue(card)}>{cardLabel(card)}</option>)}</select>}</td>
+                        <td className="py-1">
+                          {activeMode === 'debito_abonos' ? (
+                            <select aria-label={`Tipo de abono línea ${r.lineNumber}`} value={r.body.concepto}
+                              onChange={(event) => setConceptOverrides((current) => ({ ...current, [r.lineNumber]: event.target.value }))}
+                              className="max-w-32 rounded border px-1 py-0.5">
+                              {conceptOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                            </select>
+                          ) : activeMode === 'debito_gastos'
+                            ? conceptOptions.find(({ value }) => value === r.body.concepto)?.label || r.body.concepto
+                            : r.body.concepto}
+                          {activeMode === 'debito_gastos' && r.body.concepto === 'pago_tarjeta' && (
+                            <select aria-label={`Tarjeta pagada línea ${r.lineNumber}`} value={paymentCards[r.lineNumber] || suggestedPaymentCard(r.body.notas, cards)}
+                              onChange={(event) => setPaymentCards((current) => ({ ...current, [r.lineNumber]: event.target.value }))}
+                              className="mt-1 block max-w-36 rounded border px-1 py-0.5">
+                              <option value="">Elegir tarjeta pagada</option>
+                              {cards.map((card) => <option key={cardValue(card)} value={cardValue(card)}>{cardLabel(card)}</option>)}
+                            </select>
+                          )}
+                        </td>
                         <td className="py-1">{r.body.moneda}</td>
                         <td className="py-1">
                           <div className="flex flex-wrap items-center gap-2">
@@ -1252,7 +1294,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
               <div className="mt-3 max-h-[60vh] overflow-auto rounded-lg border border-indigo-200 bg-white">
                 <table className="min-w-[760px] w-full text-xs">
                   <thead className="bg-indigo-100 text-indigo-950"><tr><th className="w-1/2 p-2 text-left">Movimientos cargados ({comparison.imported.length})</th><th className="w-1/2 border-l border-indigo-200 p-2 text-left">Movimientos en el sistema ({comparison.candidates.length})</th></tr></thead>
-                  <tbody><ExpenseComparisonRows comparison={comparison} reviewed={reviewed} setReviewed={setReviewed} conceptOverrides={conceptOverrides} setConceptOverrides={setConceptOverrides} conceptOptions={conceptOptions} mode={activeMode} exchangeRates={exchangeRates} setExchangeRates={setExchangeRates} /></tbody>
+                  <tbody><ExpenseComparisonRows comparison={comparison} reviewed={reviewed} setReviewed={setReviewed} conceptOverrides={conceptOverrides} setConceptOverrides={setConceptOverrides} conceptOptions={conceptOptions} mode={activeMode} exchangeRates={exchangeRates} setExchangeRates={setExchangeRates} loanNames={loanNames} setLoanNames={setLoanNames} /></tbody>
                 </table>
               </div>
             </div>

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ModalGastoDebito from './ModalGastoDebito';
 import { createExpenseWithDuplicateCheck } from '../utils/createExpense';
+import api from '../api';
 
 jest.mock('../utils/createExpense', () => ({
   createExpenseWithDuplicateCheck: jest.fn(),
@@ -61,4 +62,23 @@ test('Bolsa inicia en soles y no cambia sola despues de una eleccion manual', ()
   }]} />);
 
   expect(screen.getByRole('button', { name: 'Dolares' })).toHaveClass('bg-emerald-700');
+});
+
+test('Préstamo abre el formulario de capital y usa el registro de D.Extra', async () => {
+  const loan = { id: 31, concepto: 'prestamo_cliente' };
+  const post = jest.spyOn(api, 'post').mockResolvedValue(loan);
+  const onSaved = jest.fn();
+  render(<ModalGastoDebito userId={7} onClose={jest.fn()} onSaved={onSaved}
+    expenseConcepts={[{ value: 'prestamo', label: 'prestamo', appliesDebit: true }]} />);
+  expect(screen.getAllByRole('option', { name: /^pr[eé]stamo$/i })).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText('Concepto'), { target: { value: 'prestamo_cliente' } });
+  fireEvent.change(screen.getByLabelText('Nombre de la persona'), { target: { value: 'Jorge' } });
+  fireEvent.change(screen.getByLabelText('Monto prestado (S/)'), { target: { value: '150.25' } });
+  fireEvent.change(screen.getByLabelText('Fecha del préstamo'), { target: { value: '2026-12-06' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar préstamo' }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith(loan));
+  expect(post).toHaveBeenCalledWith('/gastos/prestamos-cliente?userId=7', {
+    persona: 'Jorge', monto: 150.25, fecha: '2026-12-06', banco: 'efectivo',
+  });
+  expect(createExpenseWithDuplicateCheck).not.toHaveBeenCalled();
 });
