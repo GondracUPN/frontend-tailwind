@@ -13,20 +13,21 @@ import ModalCobroVenta from '../components/ModalCobroVenta';
 import ModalEditarVentaIngreso from '../components/ModalEditarVentaIngreso';
 import PanelVentaCuotas from '../components/ventas/PanelVentaCuotas';
 import DExtraPanel from '../components/DExtraPanel';
-import { archiveClientLoan } from '../components/PrestamoClienteForms';
+import ModalDeudaManual from '../components/ModalDeudaManual';
+import { archiveClientLoan, ModalDevolucionPrestamo } from '../components/PrestamoClienteForms';
 import ModalEditarEfectivo from '../components/ModalEditarEfectivo';
 import PrestamosPanel from '../components/PrestamosPanel';
 import ModalAnalisisGastosMes from '../components/ModalAnalisisGastosMes';
 import ModalCiclosTarjeta from '../components/ModalCiclosTarjeta';
 import ModalImportarOperacionBancaria from '../components/ModalImportarOperacionBancaria';
-import { buildExpenseConceptCategoryMap, isCardRefundExpense, isIncomeExpenseConcept, isLoanReturnConcept, isLoanToClientConcept, LOAN_TO_CLIENT, normalizeExpenseConcept, visibleExpenseDetail, visibleExpenseNotes } from '../utils/expenseConcepts';
+import { buildExpenseConceptCategoryMap, isCreditRefundExpense, isIncomeExpenseConcept, isLoanReturnConcept, isLoanToClientConcept, LOAN_TO_CLIENT, MANUAL_DEBT, normalizeExpenseConcept, visibleExpenseDetail, visibleExpenseNotes } from '../utils/expenseConcepts';
 import { getAnalyticsSummary } from '../services/analytics';
 import { EXPENSE_CONCEPTS_CHANGED, getExpenseConcepts } from '../services/expenseConceptCatalog';
 import { notifyGastosChanged, subscribeGastosChanges } from '../utils/gastosSync';
 import { notifySalesChanged } from '../utils/salesSync';
 import { hideMonthlyExpense } from '../utils/monthlyExpenses';
 import { getPending500 } from '../utils/pending500';
-import { buildExtraDebts } from '../utils/extraDebts';
+import { buildExtraDebts, debtCurrencySymbol } from '../utils/extraDebts';
 import { setStoredValue } from '../utils/storageEvents';
 
 const ModalGastoCreditoMasivo = lazy(() => import('../components/ModalGastoCreditoMasivo'));
@@ -179,13 +180,14 @@ export const buildCreditExpensesText = (rows, options = {}) => {
   let totalUsd = 0;
 
   list.forEach((row, index) => {
-    const isCashback = normalizeExpenseConcept(row?.concepto) === 'cashback';
-    const amount = Math.abs(Number(row?.monto || 0)) * (isCashback ? -1 : 1);
+    const isRefund = isCreditRefundExpense(row);
+    const amount = Math.abs(Number(row?.monto || 0)) * (isRefund ? -1 : 1);
     if (row?.moneda === 'USD') totalUsd += amount;
     else totalPen += amount;
     const card = CARD_LABEL[row?.tarjeta] || row?.tarjeta || '-';
-    const notes = visibleExpenseNotes(row?.notas) || '-';
-    lines.push(`${index + 1}. ${formatExpenseDate(row?.fecha)} | ${card} | ${conceptLabel(row?.concepto, row?.metodoPago)} | ${notes} | ${fmtSignedMoney(row?.moneda, amount, amount < 0 ? '-' : '+')}`);
+    const notes = visibleExpenseDetail(row);
+    const concept = isRefund ? 'Reembolso' : conceptLabel(row?.concepto, row?.metodoPago);
+    lines.push(`${index + 1}. ${formatExpenseDate(row?.fecha)} | ${card} | ${concept} | ${notes} | ${fmtSignedMoney(row?.moneda, amount, amount < 0 ? '-' : '+')}`);
   });
 
   if (!list.length) lines.push('Sin movimientos en este rango.');
@@ -246,7 +248,9 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
   const [showCiclosTarjeta, setShowCiclosTarjeta] = useState(false);
   const [showEfec, setShowEfec] = useState(false);
   const [showBankImport, setShowBankImport] = useState(false);
-  const [showDExtra, setShowDExtra] = useState(null);
+  const [showDExtra, setShowDExtra] = useState(false);
+  const [repayingLoanId, setRepayingLoanId] = useState(null);
+  const [payingManualDebtId, setPayingManualDebtId] = useState(null);
   const [archivingLoan, setArchivingLoan] = useState(null);
   const [loanArchiveError, setLoanArchiveError] = useState(null);
   const [activeAdelantos, setActiveAdelantos] = useState([]);
@@ -340,6 +344,8 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
   const extraDebts = useMemo(() => buildExtraDebts(rows, activeAdelantos, targetSellerSlug), [rows, activeAdelantos, targetSellerSlug]);
   const loansById = useMemo(() => new Map(extraDebts.filter((debt) => debt.loanId)
     .map((debt) => [String(debt.loanId), debt])), [extraDebts]);
+  const repayingLoan = loansById.get(repayingLoanId);
+  const payingManualDebt = extraDebts.find((debt) => debt.manualDebtId === payingManualDebtId);
   const targetOwnerName = sellerLabel(targetSellerSlug)
     || selectedUser?.username
     || user?.username
@@ -560,8 +566,9 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
     if (n === 'bolsa') return 'Bolsa';
     if (n === 'itf') return 'ITF';
     if (n === 'cuota_prestamo') return 'Cuota de préstamo';
-    if (metodoPago === 'debito' && isLoanToClientConcept(n)) return 'Préstamo a cliente';
+    if (metodoPago === 'debito' && isLoanToClientConcept(n)) return 'Préstamo';
     if (n === 'devolucion_prestamo') return 'Devolución de préstamo';
+    if (n === MANUAL_DEBT) return 'Deuda';
     if (n === 'inversion') return metodoPago === 'debito' ? 'Bolsa' : 'Inversion';
     return String(c || '').replace(/_/g,' ');
   };
@@ -881,13 +888,14 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
     notifySalesChanged({ action: 'sale-payment', userId: targetUserId });
   };
 
-  // Crear/anular préstamos toca varias filas: recarga todo en vez de reemplazar una sola.
-  const onLoansChanged = async (updated) => {
-    if (updated?.id && (updated.prestamoArchivadoAt || updated.prestamoPersona)) {
+  const onExtraDebtChanged = async (updated) => {
+    if (updated?.id && (isLoanReturnConcept(updated.concepto) || updated.concepto === MANUAL_DEBT)) {
+      setRows((current) => sortRows([updated, ...current.filter((row) => row.id !== updated.id)]));
+    } else if (updated?.id && (updated.prestamoArchivadoAt || updated.prestamoPersona)) {
       setRows((current) => current.map((row) => row.id === updated.id ? { ...row, ...updated } : row));
     }
     ownReloadAtRef.current = Date.now();
-    notifyGastosChanged({ action: 'loans', userId: targetUserId });
+    notifyGastosChanged({ action: 'extra-debts', userId: targetUserId });
     await reloadAll({ includeGastos: true, useCache: false, silent: true });
   };
 
@@ -895,11 +903,20 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
     setArchivingLoan(id);
     setLoanArchiveError(null);
     try {
-      await onLoansChanged(await archiveClientLoan(id));
+      await onExtraDebtChanged(await archiveClientLoan(id));
     } catch {
       setLoanArchiveError(id);
     } finally {
       setArchivingLoan(null);
+    }
+  };
+
+  const onDeleteManualDebt = async (id) => {
+    if (!window.confirm(`¿Eliminar la deuda #${id} y todos sus pagos? Esta acción no se puede deshacer.`)) return;
+    try {
+      await onExtraDebtChanged(await api.del(`/gastos/deudas/${id}`));
+    } catch (err) {
+      window.alert(err?.message || 'No se pudo eliminar la deuda.');
     }
   };
 
@@ -1095,7 +1112,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
               )}
               <button onClick={openDeb} className="w-full sm:w-auto px-4 py-2 rounded bg-emerald-600 text-white hover:bg-emerald-700 min-h-[44px]">Agregar uno</button>
               <button onClick={() => setShowDebBulk(true)} className="w-full sm:w-auto px-4 py-2 rounded bg-teal-600 text-white hover:bg-teal-700 min-h-[44px]">Importar débito</button>
-              <button type="button" onClick={() => setShowDExtra({})} className="w-full sm:w-auto px-4 py-2 rounded border border-amber-300 bg-amber-50 text-amber-900 min-h-[44px]">D.Extra ({extraDebts.filter((debt) => debt.pending > 0).length})</button>
+              <button type="button" onClick={() => setShowDExtra(true)} className="w-full sm:w-auto px-4 py-2 rounded border border-amber-300 bg-amber-50 text-amber-900 min-h-[44px]">D.Extra ({extraDebts.filter((debt) => debt.pending > 0).length})</button>
             </div>
           </div>
 
@@ -1136,7 +1153,9 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                     const displayedAmount = advanceGroup ? advanceGroup.received : g.salePaymentType ? receivedIncomeAmount(g) : g.monto;
                     const usdEquivalent = advanceGroup ? null : getDebitUsdEquivalent(g);
                     const loan = loansById.get(String(g.prestamoId ?? g.id));
-                    const pending = isLoanToClientConcept(g.concepto) && loan ? { label: 'Deuda', amount: loan.pending, moneda: loan.moneda }
+                    const manualDebt = g.deudaManual ? extraDebts.find((debt) => debt.manualDebtId === g.id) : null;
+                    const trackedDebt = manualDebt || (isLoanToClientConcept(g.concepto) && loan);
+                    const pending = trackedDebt ? { label: 'Deuda', amount: trackedDebt.pending, moneda: trackedDebt.moneda }
                       : advanceGroup ? null : debitPendingBalance(g);
                     const advanceMatch = String(g.notas || '').match(/^__SALE_ADVANCE__:(\d+):(\d+)$/);
                     const advanceDebt = advanceMatch ? extraDebts.find((debt) => debt.id === `advance-${advanceMatch[1]}`) : null;
@@ -1149,7 +1168,9 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                         <td className="p-2 align-top">{CARD_LABEL[g.tarjeta] || g.tarjeta || '-'}</td>
                         <td className="p-2 align-top">{detalle}</td>
                         <td className="p-2 align-top">
-                          <div className={`font-semibold ${isIncome ? 'text-emerald-700' : 'text-red-700'}`}>{fmtSignedMoney(g.moneda, displayedAmount, isIncome ? '+' : '-')}</div>
+                          <div className={`font-semibold ${manualDebt ? 'text-slate-600' : isIncome ? 'text-emerald-700' : 'text-red-700'}`}>
+                            {manualDebt ? `Pagado ${fmtMoney(g.moneda, manualDebt.received)}` : fmtSignedMoney(g.moneda, displayedAmount, isIncome ? '+' : '-')}
+                          </div>
                           {usdEquivalent != null && (
                             <div className={`mt-0.5 text-xs font-normal ${isIncome ? 'text-emerald-600' : 'text-red-600'}`}>
                               {isIncome ? '+' : '-'} $ {Math.abs(usdEquivalent).toFixed(2)}
@@ -1175,7 +1196,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                           {advanceGroup ? <div className="flex items-center gap-1">
                             {advanceGroup.pending > 0 && <button type="button" title="Cobrar" aria-label={`Cobrar ${g.saleSku || 'la venta'}`}
                               onClick={() => (advanceGroup.collectRow ? setCollectingSale(advanceGroup.collectRow) : setEditingAdvance({ id: advanceGroup.adelantoId, iniciarPago: true }))}
-                              className="inline-flex w-7 h-7 items-center justify-center rounded border border-emerald-300 text-sm font-semibold text-emerald-700 hover:bg-emerald-50">$</button>}
+                              className="inline-flex w-7 h-7 items-center justify-center rounded border border-emerald-300 text-sm font-semibold text-emerald-700 hover:bg-emerald-50">{debtCurrencySymbol(advanceGroup.collectRow?.moneda ?? g.moneda)}</button>}
                             <button type="button" title="Editar pagos" aria-label={`Editar pagos de ${g.saleSku || 'la venta'}`} onClick={() => setEditingAdvance({ id: advanceGroup.adelantoId })} className="inline-flex items-center justify-center w-7 h-7 rounded border border-gray-300 text-gray-600 hover:bg-gray-100">
                               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4"><path d="M16.862 3.487a1.5 1.5 0 0 1 2.121 2.121l-10.02 10.02a4.5 4.5 0 0 1-1.757 1.07l-3.042.912a.75.75 0 0 1-.928-.928l.912-3.042a4.5 4.5 0 0 1 1.07-1.757l10.02-10.02Zm-2.12-.001L5.62 12.608a6 6 0 0 0-1.427 2.243l-.912 3.042a2.25 2.25 0 0 0 2.784 2.784l3.042-.912a6 6 0 0 0 2.243-1.427l9.121-9.121-6.433-6.433Z" /></svg>
                             </button>
@@ -1183,17 +1204,25 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4"><path d="M9 3.75A2.25 2.25 0 0 1 11.25 1.5h1.5A2.25 2.25 0 0 1 15 3.75V4.5h3.75a.75.75 0 0 1 0 1.5H5.25a.75.75 0 0 1 0-1.5H9v-.75ZM6.75 7.5h10.5l-.63 11.34a2.25 2.25 0 0 1-2.245 2.11H9.625a2.25 2.25 0 0 1-2.244-2.11L6.75 7.5Z" /></svg>
                             </button>}
                           </div> : g.saleId ? <div className="flex items-center gap-1">
-                            {['card', 'debt', 'cash'].includes(g.salePaymentType) && <button type="button" onClick={() => setCollectingSale(g)} title={g.salePaymentType === 'cash' && !g.saleClientDebt ? 'Ver o registrar depósitos' : pending?.amount === 0 ? 'Ver pagos' : 'Cobrar'} aria-label={`${g.salePaymentType === 'cash' && !g.saleClientDebt ? 'Depósitos de' : pending?.amount === 0 ? 'Ver pagos de' : 'Cobrar'} ${g.saleSku || `venta ${g.saleId}`}`} className={`inline-flex w-7 h-7 items-center justify-center rounded border text-sm font-semibold ${pending?.amount === 0 ? 'border-gray-300 text-gray-500 hover:bg-gray-100' : 'border-emerald-300 text-emerald-700 hover:bg-emerald-50'}`}>$</button>}
+                            {['card', 'debt', 'cash'].includes(g.salePaymentType) && <button type="button" onClick={() => setCollectingSale(g)} title={g.salePaymentType === 'cash' && !g.saleClientDebt ? 'Ver o registrar depósitos' : pending?.amount === 0 ? 'Ver pagos' : 'Cobrar'} aria-label={`${g.salePaymentType === 'cash' && !g.saleClientDebt ? 'Depósitos de' : pending?.amount === 0 ? 'Ver pagos de' : 'Cobrar'} ${g.saleSku || `venta ${g.saleId}`}`} className={`inline-flex w-7 h-7 items-center justify-center rounded border text-sm font-semibold ${pending?.amount === 0 ? 'border-gray-300 text-gray-500 hover:bg-gray-100' : 'border-emerald-300 text-emerald-700 hover:bg-emerald-50'}`}>{debtCurrencySymbol(g.moneda)}</button>}
                             <EditarIngresoVenta ingreso={g} onAdvance={setEditingAdvance} onSale={setEditingSaleId} />
                             <button type="button" title="Devolver o corregir venta" aria-label={`Devolver venta ${g.saleSku || g.saleId}`} onClick={() => onDeleteLinkedSale(g)} className="inline-flex items-center justify-center w-7 h-7 rounded border border-gray-300 text-red-600 hover:bg-red-50">
                               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4"><path d="M9 3.75A2.25 2.25 0 0 1 11.25 1.5h1.5A2.25 2.25 0 0 1 15 3.75V4.5h3.75a.75.75 0 0 1 0 1.5H5.25a.75.75 0 0 1 0-1.5H9v-.75ZM6.75 7.5h10.5l-.63 11.34a2.25 2.25 0 0 1-2.245 2.11H9.625a2.25 2.25 0 0 1-2.244-2.11L6.75 7.5Z" /></svg>
                             </button>
                           </div> : advanceMatch ? (
                             <EditarIngresoVenta ingreso={g} onAdvance={setEditingAdvance} onSale={setEditingSaleId} />
+                          ) : manualDebt ? (<div className="flex items-center gap-1">
+                            {manualDebt.pending > 0 && <button type="button" title="Registrar pago de deuda" onClick={() => setPayingManualDebtId(manualDebt.manualDebtId)}
+                              aria-haspopup="dialog" aria-label="Registrar pago de deuda" className={`${LOAN_ACTION_CLASS} border-emerald-300 text-sm font-semibold text-emerald-700 hover:bg-emerald-50`}>{debtCurrencySymbol(manualDebt.moneda)}</button>}
+                            <button type="button" title="Eliminar deuda" aria-label="Eliminar deuda" onClick={() => onDeleteManualDebt(manualDebt.manualDebtId)}
+                              className={`${LOAN_ACTION_CLASS} border-gray-300 text-red-600 hover:bg-red-50`}>
+                              <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4"><path d="M9 3.75A2.25 2.25 0 0 1 11.25 1.5h1.5A2.25 2.25 0 0 1 15 3.75V4.5h3.75a.75.75 0 0 1 0 1.5H5.25a.75.75 0 0 1 0-1.5H9v-.75ZM6.75 7.5h10.5l-.63 11.34a2.25 2.25 0 0 1-2.245 2.11H9.625a2.25 2.25 0 0 1-2.244-2.11L6.75 7.5Z" /></svg>
+                            </button>
+                          </div>
                           ) : isLoanToClientConcept(g.concepto) && (loan || g.prestamoArchivadoAt) ? <div>
                             <div className="flex items-center gap-1">
-                              {loan && <button type="button" title={loan.pending > 0 ? 'Registrar devolución' : 'Ver pagos'} onClick={() => setShowDExtra({ id: loan.id })}
-                                aria-label={loan.pending > 0 ? 'Registrar devolución' : 'Ver pagos'} className={`${LOAN_ACTION_CLASS} border-emerald-300 text-sm font-semibold text-emerald-700 hover:bg-emerald-50`}>$</button>}
+                              {loan?.pending > 0 && <button type="button" title="Registrar devolución" onClick={() => setRepayingLoanId(String(loan.loanId))}
+                                aria-haspopup="dialog" aria-label="Registrar devolución" className={`${LOAN_ACTION_CLASS} border-emerald-300 text-sm font-semibold text-emerald-700 hover:bg-emerald-50`}>{debtCurrencySymbol(loan.moneda)}</button>}
                               <button type="button" title="Editar préstamo" aria-label="Editar préstamo" onClick={() => openEdit(g)}
                                 className={`${LOAN_ACTION_CLASS} border-gray-300 text-gray-600 hover:bg-gray-100`}>
                                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4"><path d="M16.862 3.487a1.5 1.5 0 0 1 2.121 2.121l-10.02 10.02a4.5 4.5 0 0 1-1.757 1.07l-3.042.912a.75.75 0 0 1-.928-.928l.912-3.042a4.5 4.5 0 0 1 1.07-1.757l10.02-10.02Zm-2.12-.001L5.62 12.608a6 6 0 0 0-1.427 2.243l-.912 3.042a2.25 2.25 0 0 0 2.784 2.784l3.042-.912a6 6 0 0 0 2.243-1.427l9.121-9.121-6.433-6.433Z" /></svg>
@@ -1313,16 +1342,15 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                 </thead>
                 <tbody>
                   {creditRowsFiltered.map((g) => {
-                    const isRefund = isCardRefundExpense(g);
+                    const isRefund = isCreditRefundExpense(g);
                     const detalle = visibleExpenseDetail(g);
-                    const isCashback = isRefund || normalizeExpenseConcept(g.concepto) === 'cashback';
                       return (
                     <tr key={g.id} className="border-t border-gray-100 hover:bg-gray-50/60">
                       <td className="p-2 align-top">{g.fecha}</td>
-                      <td className="p-2 align-top">{isRefund ? 'Devo/Cash' : <span className="capitalize">{displayConcepto(g.concepto, g.metodoPago)}</span>}</td>
+                      <td className="p-2 align-top">{isRefund ? 'Reembolso' : <span className="capitalize">{displayConcepto(g.concepto, g.metodoPago)}</span>}</td>
                       <td className="p-2 align-top">{CARD_LABEL[g.tarjeta] || g.tarjeta || '-'}</td>
                       <td className="p-2 align-top">{detalle}</td>
-                      <td className={`p-2 align-top font-semibold ${isCashback ? 'text-red-700' : ''}`}>{isCashback ? fmtSignedMoney(g.moneda, g.monto, '-') : fmtMoney(g.moneda, g.monto)}</td>
+                      <td className={`p-2 align-top font-semibold ${isRefund ? 'text-red-700' : ''}`}>{isRefund ? fmtSignedMoney(g.moneda, g.monto, '-') : fmtMoney(g.moneda, g.monto)}</td>
                       <td className="p-2 align-top">
                         <div className="flex items-center gap-2">
                           <button type="button" title="Editar" onClick={() => openEdit(g)} className="inline-flex items-center justify-center w-7 h-7 rounded border border-gray-300 text-gray-600 hover:bg-gray-100">
@@ -1348,7 +1376,10 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
       </div>
 
       {/* Modales */}
-      {showDExtra && <DExtraPanel initialOpenId={showDExtra.id} onAdvance={(id) => setEditingAdvance({ id, iniciarPago: true })} debts={extraDebts} onClose={() => setShowDExtra(null)} onCollected={onSalePaymentSaved} onLoansChanged={onLoansChanged} />}
+      {showDExtra && <DExtraPanel key={`dextra-${targetUserId}`}ownerUserId={externalConceptUserId} onAdvance={(id) => setEditingAdvance({ id, iniciarPago: true })} debts={extraDebts}
+        onClose={() => setShowDExtra(false)} onCollected={onSalePaymentSaved} onLoansChanged={onExtraDebtChanged} onManualDebtSaved={onExtraDebtChanged} />}
+      {repayingLoan && <ModalDevolucionPrestamo debt={repayingLoan} onClose={() => setRepayingLoanId(null)} onSaved={onExtraDebtChanged} />}
+      {payingManualDebt && <ModalDeudaManual debt={payingManualDebt} onClose={() => setPayingManualDebtId(null)} onSaved={onExtraDebtChanged} />}
       {showBankImport && (
         <ModalImportarOperacionBancaria
           userId={targetUserId}

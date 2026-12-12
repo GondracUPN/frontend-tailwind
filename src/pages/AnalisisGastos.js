@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import api from '../api';
 import { getProductos } from '../services/productosStore';
 import LoginGastos from './LoginGastos';
-import { buildExpenseConceptCategoryMap, isCapitalMovementConcept, isCardPaymentExpenseConcept, isIncomeExpenseConcept, isInvestmentExpenseConcept, isLifeExpenseConcept } from '../utils/expenseConcepts';
+import { MANUAL_DEBT, buildExpenseConceptCategoryMap, isCapitalMovementConcept, isCardPaymentExpenseConcept, isIncomeExpenseConcept, isInvestmentExpenseConcept, isLifeExpenseConcept } from '../utils/expenseConcepts';
 import { getExpenseConcepts } from '../services/expenseConceptCatalog';
 import { notifyGastosChanged, subscribeGastosChanges } from '../utils/gastosSync';
 
@@ -161,7 +161,7 @@ export default function AnalisisGastos({ setVista }) {
           api.get(`/gastos/bolsa-registro${userIdParam}`),
           isAdmin ? null : api.get('/auth/me/expense-analysis').catch(() => null),
         ]);
-        setRows(Array.isArray(dataGastos) ? dataGastos : []);
+        setRows(Array.isArray(dataGastos) ? dataGastos.filter((row) => row.concepto !== MANUAL_DEBT) : []);
         setVentas(Array.isArray(dataVentas) ? dataVentas : []);
         setProductos(Array.isArray(dataProductos) ? dataProductos : []);
         setBolsaRecords(Array.isArray(dataBolsa) ? dataBolsa : []);

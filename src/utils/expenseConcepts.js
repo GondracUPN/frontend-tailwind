@@ -1,6 +1,7 @@
 // Préstamos a clientes: movimientos de capital (ni gasto de vida ni ingreso).
 export const LOAN_TO_CLIENT = 'prestamo_cliente';
 export const LOAN_RETURN = 'devolucion_prestamo';
+export const MANUAL_DEBT = 'deuda_manual';
 
 export const EXPENSE_CATEGORY_OPTIONS = [
   { value: 'life', label: 'Gasto de vida' },
@@ -43,7 +44,7 @@ export const buildExpenseConceptCategoryMap = (items) => {
 export const getExpenseConceptCategory = (concept, categories = {}) => {
   const n = normalizeExpenseConcept(concept);
   if (!n) return 'life';
-  if (n === 'devolucion_venta' || isCapitalMovementConcept(n)) return 'other';
+  if (n === 'devolucion_venta' || n === MANUAL_DEBT || isCapitalMovementConcept(n)) return 'other';
   if (n === 'cuota_prestamo') return 'debt';
   if (categories[n]) return normalizeExpenseCategory(categories[n]);
   if (n === 'ingreso' || n === 'cashback') return 'income';
@@ -83,6 +84,9 @@ export const isTechnicalExpenseNote = (notes) => {
 
 /** Reembolso de un reclamo que llegó a una tarjeta propia (no la devolución de una venta a un cliente). */
 export const isCardRefundExpense = (row) => /^__REFUND__:\d+(:\d+)?$/.test(String(row?.notas || '').trim());
+
+export const isCreditRefundExpense = (row) => normalizeExpenseConcept(row?.metodoPago) === 'credito'
+  && (normalizeExpenseConcept(row?.concepto) === 'cashback' || isCardRefundExpense(row));
 
 export const visibleExpenseNotes = (notes, fallback = '-') =>
   isTechnicalExpenseNote(notes) ? fallback : (String(notes || '').trim() || fallback);

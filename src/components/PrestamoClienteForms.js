@@ -105,15 +105,13 @@ function PrestamoPersonaForm({ debt, onSaved }) {
   </form>;
 }
 
-// Devoluciones parciales o totales: cada una vuelve al saldo del banco donde entra.
-export function DevolucionPrestamoForm({ debt, onChanged }) {
+const loanMoney = (debt, value) => `${debt.moneda === 'USD' ? '$' : 'S/'} ${Number(value || 0).toFixed(2)}`;
+
+export function DetallePrestamo({ debt, onChanged }) {
   const [editName, setEditName] = useState(!debt.clienteNombre);
-  const [monto, setMonto] = useState('');
-  const [fecha, setFecha] = useState(localDateInputValue);
-  const [banco, setBanco] = useState(cuentas[debt.loanBank] ? debt.loanBank : 'efectivo');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const money = (value) => `${debt.moneda === 'USD' ? '$' : 'S/'} ${Number(value || 0).toFixed(2)}`;
+  const money = (value) => loanMoney(debt, value);
 
   const run = async (action, fallback) => {
     setSaving(true);
@@ -126,18 +124,6 @@ export function DevolucionPrestamoForm({ debt, onChanged }) {
     } finally {
       setSaving(false);
     }
-  };
-
-  const save = (event) => {
-    event.preventDefault();
-    const amount = validAmount(monto);
-    if (!amount) return setError('Ingresa un monto válido.');
-    if (Math.round(amount * 100) > Math.round(debt.pending * 100)) return setError(`La devolución no puede superar ${money(debt.pending)}.`);
-    if (!fecha) return setError('Indica la fecha de la devolución.');
-    return run(async () => {
-      await api.post(`/gastos/prestamos-cliente/${debt.loanId}/devoluciones`, { monto: amount, banco, fecha });
-      setMonto('');
-    }, 'No se pudo registrar la devolución.');
   };
 
   return <div className="space-y-3">
@@ -153,9 +139,55 @@ export function DevolucionPrestamoForm({ debt, onChanged }) {
             aria-label={`Anular devolución de ${money(payment.amount)} del ${payment.date}`} className="text-xs font-medium text-red-700 hover:underline disabled:opacity-50">Anular</button></span>
       </li>)}
     </ul>}
-    {debt.pending > 0 && <form onSubmit={save} className="space-y-3" aria-label={`Devolución de ${debt.title}`}>
+    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+      <p className="text-xs text-slate-500">El préstamo y sus movimientos seguirán en Gastos.</p>
+      <button type="button" disabled={saving} onClick={() => run(
+        () => archiveClientLoan(debt.loanId), 'No se pudo quitar el préstamo de D.Extra.',
+      )} className="rounded border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+        Quitar de D.Extra
+      </button>
+    </div>
+  </div>;
+}
+
+export function ModalDevolucionPrestamo({ debt, onClose, onSaved }) {
+  const [monto, setMonto] = useState('');
+  const [fecha, setFecha] = useState(localDateInputValue);
+  const [banco, setBanco] = useState(cuentas[debt.loanBank] ? debt.loanBank : 'efectivo');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const pending = loanMoney(debt, debt.pending);
+
+  const save = async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    const amount = validAmount(monto);
+    if (!amount) return setError('Ingresa un monto válido.');
+    if (Math.round(amount * 100) > Math.round(debt.pending * 100)) return setError(`La devolución no puede superar ${pending}.`);
+    if (!fecha) return setError('Indica la fecha de la devolución.');
+    setError('');
+    setSaving(true);
+    let payment;
+    try {
+      payment = await api.post(`/gastos/prestamos-cliente/${debt.loanId}/devoluciones`, { monto: amount, banco, fecha });
+    } catch (err) {
+      setError(err?.message || 'No se pudo registrar la devolución.');
+      setSaving(false);
+      return;
+    }
+    onClose();
+    await onSaved?.(payment);
+  };
+
+  return <div role="dialog" aria-modal="true" aria-label="Registrar devolución" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <form onSubmit={save} noValidate className="max-h-[90vh] w-full max-w-md space-y-3 overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
+      <div>
+        <h2 className="text-xl font-semibold">Registrar devolución</h2>
+        <p className="text-sm text-slate-600">{debt.title} · Pendiente {pending}</p>
+      </div>
       <label className="block text-sm">Monto devuelto
-        <input name="monto" autoComplete="off" inputMode="decimal" type="number" min="0.01" max={debt.pending} step="0.01" value={monto} onChange={(event) => setMonto(event.target.value)} placeholder={`Máximo ${money(debt.pending)}`} className={input} />
+        <input name="monto" autoFocus autoComplete="off" inputMode="decimal" type="number" min="0.01" max={debt.pending} step="0.01" value={monto} onChange={(event) => setMonto(event.target.value)} className={input} />
       </label>
       <div className="grid grid-cols-2 gap-3">
         <label className="block text-sm">Fecha de la devolución
@@ -167,18 +199,11 @@ export function DevolucionPrestamoForm({ debt, onChanged }) {
           </select>
         </label>
       </div>
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" disabled={saving} onClick={onClose} className="rounded border border-slate-300 px-4 py-2 hover:bg-slate-50">Cancelar</button>
         <button type="submit" disabled={saving} className="rounded bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60">{saving ? 'Guardando…' : 'Registrar devolución'}</button>
       </div>
-    </form>}
-    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
-      <p className="text-xs text-slate-500">El préstamo y sus movimientos seguirán en Gastos.</p>
-      <button type="button" disabled={saving} onClick={() => run(
-        () => archiveClientLoan(debt.loanId), 'No se pudo quitar el préstamo de D.Extra.',
-      )} className="rounded border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
-        Quitar de D.Extra
-      </button>
-    </div>
+    </form>
   </div>;
 }

@@ -1,4 +1,6 @@
-import { isLoanReturnConcept, isLoanToClientConcept, visibleExpenseNotes } from './expenseConcepts';
+import { MANUAL_DEBT, isLoanReturnConcept, isLoanToClientConcept, visibleExpenseNotes } from './expenseConcepts';
+
+export const debtCurrencySymbol = (currency) => currency === 'USD' ? '$' : 'S/';
 
 const cents = (value) => Math.round(Number(value || 0) * 100);
 const dateText = (value) => String(value || '').slice(0, 10);
@@ -32,7 +34,7 @@ export function buildExtraDebts(rows = [], advances = [], owner = '') {
     if (total <= received) continue;
     const history = group.flatMap((row) => {
       const payments = Array.isArray(row.salePaymentHistory) ? row.salePaymentHistory : [];
-      if (payments.length) return payments.map((payment) => ({ date: dateText(payment.paidAt), amount: Number(payment.amount), type: row.salePaymentType }));
+      if (payments.length) return payments.filter((payment) => !payment.cancelledAt).map((payment) => ({ date: dateText(payment.paidAt), amount: Number(payment.amount), type: row.salePaymentType }));
       return cents(row.saleReceivedAmount) > 0 ? [{ date: dateText(row.salePaidAt || row.fecha), amount: Number(row.saleReceivedAmount), type: row.salePaymentType }] : [];
     }).sort((a, b) => a.date.localeCompare(b.date));
     debts.push({
@@ -41,7 +43,7 @@ export function buildExtraDebts(rows = [], advances = [], owner = '') {
       total: total / 100, received: received / 100, pending: (total - received) / 100,
       startedAt: group.map((row) => dateText(row.fecha)).sort()[0], history,
       kinds: [...new Set(group.filter((row) => cents(row.monto) > cents(row.saleReceivedAmount)).map((row) => row.salePaymentType))],
-      collectionRows: group.filter((row) => ['card', 'debt'].includes(row.salePaymentType) && cents(row.monto) > cents(row.saleReceivedAmount)),
+      collectionRows: group.filter((row) => ['card', 'debt', 'cash'].includes(row.salePaymentType) && cents(row.monto) > cents(row.saleReceivedAmount)),
     });
   }
   for (const advance of advances) {
@@ -105,6 +107,18 @@ export function buildExtraDebts(rows = [], advances = [], owner = '') {
       total: total / 100, received: received / 100, pending: Math.max(0, total - received) / 100,
       startedAt: dateText(loan.fecha), kinds: ['loan'], collectionRows: [],
       history: returns.map((row) => ({ id: row.id, date: dateText(row.fecha), amount: Number(row.monto), type: 'loan', bank: row.tarjeta || null }))
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    });
+  }
+  for (const row of rows) {
+    if (row.concepto !== MANUAL_DEBT || !row.deudaManual || row.metodoPago !== 'debito') continue;
+    const { totalCentavos, pagos } = row.deudaManual;
+    const paidCents = pagos.reduce((sum, payment) => sum + payment.centavos, 0);
+    debts.push({
+      id: `debt-${row.id}`, manualDebtId: row.id, title: `Deuda #${row.id}`,
+      moneda: row.moneda, total: totalCentavos / 100, received: paidCents / 100,
+      pending: (totalCentavos - paidCents) / 100, startedAt: dateText(row.fecha), kinds: ['manual'], collectionRows: [],
+      history: pagos.map((payment, index) => ({ paymentIndex: index, date: payment.fecha, amount: payment.centavos / 100, type: 'manual' }))
         .sort((a, b) => a.date.localeCompare(b.date)),
     });
   }

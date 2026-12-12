@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import api, { API_URL } from '../api';
 import CloseX from './CloseX';
 import { createExpenseWithDuplicateCheck, ExpenseDuplicateCancelledError } from '../utils/createExpense';
-import { isCapitalMovementConcept, isCardRefundExpense, isLoanReturnConcept, isLoanToClientConcept, LOAN_TO_CLIENT, normalizeDebitConcept, visibleExpenseDetail } from '../utils/expenseConcepts';
+import { isCapitalMovementConcept, isCreditRefundExpense, isLoanReturnConcept, isLoanToClientConcept, LOAN_TO_CLIENT, normalizeDebitConcept, visibleExpenseDetail } from '../utils/expenseConcepts';
 import * as XLSX from 'xlsx';
 import * as pdfjsLib from 'pdfjs-dist/webpack';
 
@@ -131,7 +131,7 @@ const isCardPaymentMovement = (description) => /\bpago\s+(?:de\s+)?tarjeta\b|\bp
   .test(normalizeText(description));
 const abonoConcept = (description) => isPaymentMovement(description) ? 'pago_tarjeta' : 'ingreso';
 const isPaymentOrBalanceMovement = (description) => isPaymentMovement(description) || /\bexceso\b|sdo\.?\s*acre|saldo\s+acre/i.test(normalizeText(description));
-const isRefundMovement = (description) => /reembolso|refund|devolucion|\bdev\.?\s*(?:compra|consumo|tarjeta)\b/.test(normalizeText(description));
+const isRefundMovement = (description) => /reembols|refund|devolucion|\bdev\.?\s*(?:compra|consumo|tarjeta)\b/.test(normalizeText(description));
 const movementSide = (description) => /\[ABONO\]/i.test(description) ? 'abono' : /\[CARGO\]/i.test(description) ? 'cargo' : null;
 const cleanMovementNote = (description) => String(description || '').replace(/\s*\[(?:ABONO|CARGO)\]\s*/gi, ' ').trim();
 const debitExpenseConcept = (description) => {
@@ -174,6 +174,12 @@ const matrixToBulkLines = (matrix, mode = 'credito') => {
       ? `${String(row?.[conceptIndex] || '')} ${noteText}`.trim()
       : noteText).replace(/\|/g, '/');
     if (ignoredInternalTransfer(note)) return [];
+    if (mode === 'credito' && (cargoIndex >= 0 || abonoIndex >= 0)) {
+      return [[cargoIndex, 'cargo'], [abonoIndex, 'abono']].filter(([index]) => index >= 0).map(([index, side]) => {
+        const rawAmount = String(row?.[index] ?? '');
+        return { row, rawAmount, note, signedAmount: toSignedAmount(rawAmount), explicitCurrency: null, side };
+      });
+    }
     if (cargoIndex >= 0 || abonoIndex >= 0) {
       const index = mode === 'debito_abonos' ? abonoIndex : cargoIndex;
       if (index < 0) return [];
@@ -190,22 +196,29 @@ const matrixToBulkLines = (matrix, mode = 'credito') => {
     if (currencyAmounts.length) return currencyAmounts;
     const rawAmount = String(row?.[amountIndex] ?? '');
     return [{ row, rawAmount, note, signedAmount: toSignedAmount(rawAmount), explicitCurrency: null }];
-  }).filter((entry) => entry.signedAmount && (mode === 'debito_abonos' ? true : mode === 'debito'
+  }).filter((entry) => entry.signedAmount);
+  const movements = entries.filter((entry) => mode === 'debito_abonos' ? true : mode === 'debito'
     ? isPaymentMovement(entry.note)
     : mode === 'debito_gastos'
       ? !/\bexceso\b|sdo\.?\s*acre|saldo\s+acre/i.test(normalizeText(entry.note)) && !isRefundMovement(entry.note)
-      : !isPaymentOrBalanceMovement(entry.note)));
+      : !isPaymentOrBalanceMovement(entry.note));
 
-  // Interbank exporta consumos negativos; otros extractos muestran consumos
-  // positivos y pagos/excesos negativos. Tras retirar pagos, el signo que tenga
-  // más movimientos representa los consumos del archivo.
-  const negativeCount = entries.filter((entry) => entry.signedAmount < 0).length;
-  const positiveCount = entries.filter((entry) => entry.signedAmount > 0).length;
+  // En extractos con ambos signos, un signo consistente para los pagos
+  // identifica el signo opuesto como compra. Sin esa señal usamos la mayoría.
+  const signedPurchases = mode === 'credito' ? movements.filter((entry) => !entry.side && !isRefundMovement(entry.note)
+    && (conceptIndex < 0 || toConceptApi(entry.row[conceptIndex]) !== 'cashback')) : movements;
+  const negativeCount = signedPurchases.filter((entry) => entry.signedAmount < 0).length;
+  const positiveCount = signedPurchases.filter((entry) => entry.signedAmount > 0).length;
   const expenseSign = negativeCount || positiveCount
     ? (negativeCount >= positiveCount ? -1 : 1)
     : 0;
 
-  return entries.flatMap(({ row, rawAmount, note, signedAmount, explicitCurrency }) => {
+  const paymentSigns = new Set(entries.filter((entry) => !entry.side && isPaymentMovement(entry.note))
+    .map((entry) => Math.sign(entry.signedAmount)));
+  const hasPaymentSign = negativeCount > 0 && positiveCount > 0 && paymentSigns.size === 1;
+  const creditExpenseSign = hasPaymentSign ? -[...paymentSigns][0] : expenseSign;
+
+  return movements.flatMap(({ row, rawAmount, note, signedAmount, explicitCurrency, side }) => {
     if (mode === 'debito_abonos') {
       const currency = currencyIndex >= 0 ? toMoneda(row[currencyIndex]) || 'PEN' : 'PEN';
       return [`${abonoConcept(note)} | ${currency} | ${Math.abs(signedAmount)} | ${excelDateToText(row[dateIndex])} | ${note}`];
@@ -217,8 +230,12 @@ const matrixToBulkLines = (matrix, mode = 'credito') => {
       return [`pago_tarjeta | ${currency} | ${Math.abs(signedAmount)} | ${excelDateToText(row[dateIndex])} | ${note}`];
     }
     const inferredConcept = classifyExpenseConcept(note);
-    const isRefund = inferredConcept === 'cashback';
-    if (!isRefund && !(mode === 'debito_gastos' && cargoIndex >= 0) && Math.sign(signedAmount) !== expenseSign && !isMercadoPagoMerchant(note) && !(mode === 'debito_gastos' && isItfMovement(note))) return [];
+    const isRefund = isRefundMovement(note) || (mode === 'credito' && (side === 'abono'
+      || (conceptIndex >= 0 && toConceptApi(row[conceptIndex]) === 'cashback')
+      || (!side && Math.sign(signedAmount) !== creditExpenseSign
+        && (hasPaymentSign || negativeCount !== positiveCount || !isMercadoPagoMerchant(note)))));
+    if (mode === 'debito_gastos' && !isRefund && cargoIndex < 0 && Math.sign(signedAmount) !== expenseSign
+      && !isMercadoPagoMerchant(note) && !isItfMovement(note)) return [];
     const currency = explicitCurrency || (currencyIndex >= 0
       ? (toMoneda(row[currencyIndex]) || (/US\$|USD|\$/i.test(rawAmount) ? 'USD' : 'PEN'))
       : (/US\$|USD|\$/i.test(rawAmount) ? 'USD' : 'PEN'));
@@ -296,7 +313,7 @@ export const pdfLinesToBulkText = (lines, mode = 'credito') => {
     }
     if (inInstallmentPlanDetails) return [];
     if (mode === 'credito' && isMonthlyInstallmentMovement(normalizedLine)) return [];
-    if (/^abonos$/.test(normalizedLine)) { pdfSection = 'credits'; return []; }
+    if (/^(?:abonos|creditos)(?:\s+y\s+(?:abonos|creditos))?$/.test(normalizedLine)) { pdfSection = 'credits'; return []; }
     if (/^consumos directos/.test(normalizedLine)) { pdfSection = 'purchases'; return []; }
     if (/^consumos en cuotas/.test(normalizedLine)) { pdfSection = 'installments'; return []; }
     if (/^resumen de movimientos|^plan de cuotas|^informacion sobre/.test(normalizedLine)) { pdfSection = ''; return []; }
@@ -304,39 +321,39 @@ export const pdfLinesToBulkText = (lines, mode = 'credito') => {
     const side = movementSide(line);
     if (mode === 'debito_abonos' && side !== 'abono') return [];
     if (['debito', 'debito_gastos'].includes(mode) && side === 'abono') return [];
-    if (mode === 'credito' && side) return [];
     const cleanLine = cleanMovementNote(line);
-    const bcp = cleanLine.match(/^\s*(\d{1,2})(Ene|Feb|Mar|Abr|May|Jun|Jul|Ago|Sep|Set|Oct|Nov|Dic)\s+(\d{1,2})(Ene|Feb|Mar|Abr|May|Jun|Jul|Ago|Sep|Set|Oct|Nov|Dic)\s+(.+?)\s+([\d,.]+)(-?)\s*(?:\[(PEN|USD)\])?\s*$/i);
+    const bcp = cleanLine.match(/^\s*(\d{1,2})(Ene|Feb|Mar|Abr|May|Jun|Jul|Ago|Sep|Set|Oct|Nov|Dic)\s+(\d{1,2})(Ene|Feb|Mar|Abr|May|Jun|Jul|Ago|Sep|Set|Oct|Nov|Dic)\s+(.+?)\s+(\(?-?[\d,.]+-?\)?)\s*(?:\[(PEN|USD)\])?\s*$/i);
     if (bcp) {
       const middle = bcp[5].trim();
       const operation = [...middle.matchAll(/\b(CONSUMO|DEVOLUCI[OÓ]N|PAGO)\b/gi)].at(-1)?.[1] || '';
       const isPayment = !isItfMovement(middle) && (isPaymentMovement(middle) || /PAGO/i.test(operation));
-      if (mode === 'debito' ? !isPayment : mode === 'debito_abonos' ? false : mode === 'debito_gastos' ? isPayment && side !== 'cargo' : isPayment) return [];
-      const isRefund = /DEVOLUCI/i.test(operation) || isRefundMovement(middle);
+      if (mode === 'debito' ? !isPayment : mode === 'debito_abonos' ? false : mode === 'debito_gastos' ? isPayment && side !== 'cargo' : isPayment || isPaymentOrBalanceMovement(middle)) return [];
+      const signedAmount = toSignedAmount(bcp[6]);
+      const isRefund = /DEVOLUCI/i.test(operation) || isRefundMovement(middle)
+        || (mode === 'credito' && (side === 'abono' || signedAmount < 0));
       if (mode === 'debito_gastos' && isRefund) return [];
       const description = middle.replace(/\s+\b(CONSUMO|DEVOLUCI[OÓ]N)\b.*$/i, '').trim();
       // El marcador proviene de la columna visual real del PDF y tiene
       // prioridad. El código 840 queda solo como respaldo para PDFs antiguos.
-      const currency = bcp[8]?.toUpperCase() || (/\b840\b/.test(middle) ? 'USD' : 'PEN');
+      const currency = bcp[7]?.toUpperCase() || (/\b840\b/.test(middle) ? 'USD' : 'PEN');
       const date = statementDate(bcp[3], bcp[4], detectedYear, Number(cycleMonth));
-      const amount = toAmount(bcp[6]);
+      const amount = Math.abs(signedAmount);
       if (!date || !amount) return [];
       const concept = mode === 'debito' ? 'pago_tarjeta' : mode === 'debito_abonos' ? abonoConcept(description) : mode === 'debito_gastos' ? debitExpenseConcept(description) : isRefund ? 'cashback' : classifyExpenseConcept(description);
       return [`${concept} | ${currency} | ${amount} | ${date} | ${description.replace(/\|/g, '/')}${isRefund ? ' DEVOLUCION' : ''}`];
     }
 
-    // iO: la moneda se obtiene de la posición de la cifra en la tabla y el
-    // extractor la agrega como marcador. Los abonos (pagos y devoluciones) no
-    // son consumos y se omiten completos.
-    const io = cleanLine.match(/^\s*(\d{1,2})-(ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|SET|OCT|NOV|DIC)\s+(.+?)\s+([\d,.]+)\s+\[(PEN|USD)\]\s*$/i);
+    // iO: los créditos del comercio se encuentran en Abonos o vienen con signo inverso.
+    const io = cleanLine.match(/^\s*(\d{1,2})-(ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|SET|OCT|NOV|DIC)\s+(.+?)\s+(\(?-?[\d,.]+-?\)?)\s+\[(PEN|USD)\]\s*$/i);
     if (io) {
       const isPayment = isPaymentMovement(io[3]);
-      const isRefund = isRefundMovement(io[3]);
-      if (mode === 'debito' ? !isPayment : mode === 'debito_abonos' ? false : mode === 'debito_gastos' ? pdfSection === 'credits' && !isRefund : (isPayment || (pdfSection === 'credits' && !isRefund))) return [];
+      const signedAmount = toSignedAmount(io[4]);
+      const isRefund = isRefundMovement(io[3]) || (mode === 'credito' && (side === 'abono' || pdfSection === 'credits' || signedAmount < 0));
+      if (mode === 'debito' ? !isPayment : mode === 'debito_abonos' ? false : mode === 'debito_gastos' ? pdfSection === 'credits' && !isRefund : isPaymentOrBalanceMovement(io[3])) return [];
       if (mode === 'debito_gastos' && isRefund) return [];
       if (!['debito', 'debito_abonos'].includes(mode) && !['purchases', 'installments'].includes(pdfSection) && !isRefund) return [];
       const date = statementDate(io[1], io[2], detectedYear, Number(cycleMonth));
-      const amount = toAmount(io[4]);
+      const amount = Math.abs(signedAmount);
       if (!date || !amount) return [];
       const description = io[3].trim();
       const concept = mode === 'debito' ? 'pago_tarjeta' : mode === 'debito_abonos' ? abonoConcept(description) : mode === 'debito_gastos' ? debitExpenseConcept(description) : isRefund ? 'cashback' : classifyExpenseConcept(description);
@@ -345,25 +362,28 @@ export const pdfLinesToBulkText = (lines, mode = 'credito') => {
 
     // Banco Falabella/CMR: dos fechas completas, detalle y monto. La palabra
     // Pago manda sobre el signo; así un pago negativo nunca se vuelve gasto.
-    const falabella = cleanLine.match(/^\s*(\d{1,2}\/\d{1,2}\/20\d{2})\s+(\d{1,2}\/\d{1,2}\/20\d{2})\s+(.+?)\s+(-?[\d,.]+)\s*$/i);
+    const falabella = cleanLine.match(/^\s*(\d{1,2}\/\d{1,2}\/20\d{2})\s+(\d{1,2}\/\d{1,2}\/20\d{2})\s+(.+?)\s+(\(?-?[\d,.]+-?\)?)\s*(?:\[(PEN|USD)\])?\s*$/i);
     if (falabella) {
       const description = falabella[3].trim();
       if (mode === 'debito' ? !isPaymentMovement(description) : mode === 'debito_abonos' || mode === 'debito_gastos' ? false : isPaymentOrBalanceMovement(description)) return [];
       if (mode === 'debito_gastos' && isRefundMovement(description)) return [];
       const amount = toSignedAmount(falabella[4]);
       if (!amount) return [];
-      const currency = /\[(?:USD|DOLARES?)\]|US\$|\bUSD\b/i.test(line) ? 'USD' : 'PEN';
-      const concept = mode === 'debito' ? 'pago_tarjeta' : mode === 'debito_abonos' ? abonoConcept(description) : mode === 'debito_gastos' ? debitExpenseConcept(description) : classifyExpenseConcept(description);
+      const currency = falabella[5]?.toUpperCase() || (/\[(?:USD|DOLARES?)\]|US\$|\bUSD\b/i.test(line) ? 'USD' : 'PEN');
+      const isRefund = isRefundMovement(description) || (mode === 'credito' && (side === 'abono' || amount < 0));
+      const concept = mode === 'debito' ? 'pago_tarjeta' : mode === 'debito_abonos' ? abonoConcept(description) : mode === 'debito_gastos' ? debitExpenseConcept(description) : isRefund ? 'cashback' : classifyExpenseConcept(description);
       return [`${concept} | ${currency} | ${Math.abs(amount)} | ${falabella[1]} | ${description.replace(/\|/g, '/')}`];
     }
     const dateMatch = cleanLine.match(/\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b/);
     if (!dateMatch) return [];
     const amountMatches = [...cleanLine.matchAll(/(?:US\$|USD|\$|S\/)\s*\(?-?\s*[\d.,]+\)?-?|\(?-\s*[\d.,]+\)?|\([\d.,]+\)/gi)];
-    const amountToken = amountMatches.at(-1)?.[0];
-    const signedAmount = toSignedAmount(amountToken);
     const visualCurrency = cleanLine.match(/\[(PEN|USD)\]\s*$/i)?.[1]?.toUpperCase();
+    const amountToken = ((side || visualCurrency || pdfSection === 'credits') && cleanLine
+      .replace(/\s*\[(?:PEN|USD)\]\s*$/i, '').match(/\s+((?:US\$|USD|\$|S\/)?\s*\(?-?[\d.,]+-?\)?)\s*$/i)?.[1])
+      || amountMatches.at(-1)?.[0];
+    const signedAmount = toSignedAmount(amountToken);
     const description = cleanLine.replace(dateMatch[0], ' ').replace(amountToken || '', ' ').replace(/\[(?:PEN|USD)\]\s*$/i, '').replace(/\s+/g, ' ').trim();
-    const isRefund = classifyExpenseConcept(description) === 'cashback';
+    const isRefund = isRefundMovement(description) || (mode === 'credito' && (side === 'abono' || pdfSection === 'credits'));
     if (!signedAmount) return [];
     if (mode === 'debito' ? !isPaymentMovement(description) : mode === 'debito_abonos' || mode === 'debito_gastos' ? false : isPaymentOrBalanceMovement(description)) return [];
     if (mode === 'debito_gastos' && isRefund) return [];
@@ -372,11 +392,11 @@ export const pdfLinesToBulkText = (lines, mode = 'credito') => {
     // positivo y otros en negativo.
     if (!['debito', 'debito_abonos'].includes(mode) && !visualCurrency && !(signedAmount < 0) && !isRefund
       && !/\b(?:consumo|compra)\b/.test(normalizeText(description)) && !isMercadoPagoMerchant(description)
-      && !(mode === 'debito_gastos' && side === 'cargo')
+      && side !== 'cargo'
       && !(mode === 'debito_gastos' && isItfMovement(description))) return [];
     const date = `${String(dateMatch[1]).padStart(2, '0')}/${String(dateMatch[2]).padStart(2, '0')}/${dateMatch[3] || detectedYear}`;
     const currency = visualCurrency || (/US\$|USD|\$/i.test(amountToken || '') && !/S\//i.test(amountToken || '') ? 'USD' : 'PEN');
-    const concept = mode === 'debito' ? 'pago_tarjeta' : mode === 'debito_abonos' ? abonoConcept(description) : mode === 'debito_gastos' ? debitExpenseConcept(description) : classifyExpenseConcept(description);
+    const concept = mode === 'debito' ? 'pago_tarjeta' : mode === 'debito_abonos' ? abonoConcept(description) : mode === 'debito_gastos' ? debitExpenseConcept(description) : isRefund ? 'cashback' : classifyExpenseConcept(description);
     return [`${concept} | ${currency} | ${Math.abs(signedAmount)} | ${date} | ${description.replace(/\|/g, '/')}`];
   }).join('\n');
 };
@@ -407,15 +427,14 @@ export const pdfTextItemsToLines = (textItems) => {
     const looksLikeTransaction = /^\d{1,2}-?(?:ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|SET|OCT|NOV|DIC)\b/i.test(line)
       || /^\d{1,2}[/-]\d{1,2}[/-](?:\d{2}|20\d{2})\b/.test(line);
     const fee = normalizeText(line).match(STATEMENT_FEE);
+    const amountItem = [...ordered].reverse().find((item) => /^\(?-?[\d,.]+-?\)?$/.test(item.text.trim()));
     if (currencyHeaders.length && (looksLikeTransaction || (fee && !fee[3]))) {
-      const amountItem = [...ordered].reverse().find((item) => /^[\d,.]+-?$/.test(item.text.trim()));
       if (amountItem) {
         const nearest = [...currencyHeaders].sort((a, b) => Math.abs(a.x - amountItem.x) - Math.abs(b.x - amountItem.x))[0];
         if (nearest) line += ` [${nearest.currency}]`;
       }
     }
     if (sideHeaders.length && looksLikeTransaction) {
-      const amountItem = [...ordered].reverse().find((item) => /^[\d,.]+-?$/.test(item.text.trim()));
       if (amountItem) {
         const nearest = [...sideHeaders].sort((a, b) => Math.abs(a.x - amountItem.x) - Math.abs(b.x - amountItem.x))[0];
         if (nearest) line += ` [${nearest.side}]`;
@@ -566,6 +585,7 @@ const validExchangeRate = (value) => {
 };
 const money = (value) => Number(Number(value).toFixed(2));
 const amountLabel = (currency, amount) => `${currency === 'USD' ? '$' : 'S/'} ${Number(amount).toFixed(2)}`;
+const statementAmountLabel = (row, refund) => amountLabel(row.moneda, refund ? -Math.abs(Number(row.monto)) : row.monto);
 
 export const debitPaymentBody = (body, exchangeRate) => {
   const rate = validExchangeRate(exchangeRate);
@@ -615,12 +635,13 @@ export const compareBulkExpenses = (importedRows, savedRows, card, mode = 'credi
   const normalizedCard = normalizeText(card).replace(/[^a-z0-9]/g, '');
   const isSavedCardPayment = (row) => normalizeText(row.concepto).replace(/\s+/g, '_') === 'pago_tarjeta';
   const savedMovements = mode === 'debito_abonos' ? (savedRows || []).flatMap((row) => {
-    if (!['card', 'debt'].includes(row.salePaymentType)) return [row];
+    if (!['card', 'debt', 'cash'].includes(row.salePaymentType)) return [row];
     const history = Array.isArray(row.salePaymentHistory) ? row.salePaymentHistory : [];
-    if (history.length) return history.filter((payment) => Number(payment.amount) > 0).map((payment, index) => ({
-      ...row, id: `${row.id}-pago-${index}`, monto: payment.amount, fecha: payment.paidAt,
-      notas: `${row.saleSku || row.notas || ''} · cobro ${index + 1}`,
-    }));
+    if (history.length) return history.flatMap((payment, index) =>
+      payment.cancelledAt || !(Number(payment.amount) > 0) ? [] : [{
+        ...row, id: `${row.id}-pago-${index}`, monto: payment.amount, fecha: payment.paidAt,
+        tarjeta: payment.bank || row.tarjeta, notas: `${row.saleSku || row.notas || ''} · cobro ${index + 1}`,
+      }]);
     return Number(row.saleReceivedAmount) > 0
       ? [{ ...row, monto: row.saleReceivedAmount, fecha: row.salePaidAt || row.fecha }]
       : [];
@@ -643,7 +664,6 @@ export const compareBulkExpenses = (importedRows, savedRows, card, mode = 'credi
       && normalizeText(mode === 'debito' ? row.tarjetaPago : row.tarjeta).replace(/[^a-z0-9]/g, '') === normalizedCard))
     .sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')) || Number(a.monto || 0) - Number(b.monto || 0));
   const used = new Set();
-  const isSavedRefund = (row) => normalizeText(row.concepto) === 'cashback' || isCardRefundExpense(row);
   const isStatementFee = (concept) => ['intereses', 'desgravamen'].includes(concept);
   const findMatch = (source, maximumDateDifference) => {
     const matchingIndexes = candidates.map((target, candidateIndex) => ({ target, candidateIndex }))
@@ -655,7 +675,7 @@ export const compareBulkExpenses = (importedRows, savedRows, card, mode = 'credi
             ? isSavedCardPayment(target)
             : normalizeDebitConcept(target.concepto) === 'ingreso' || isLoanReturnConcept(target.concepto))))
         && (mode === 'credito'
-          ? (source.concepto === 'cashback') === isSavedRefund(target)
+          ? (source.concepto === 'cashback') === isCreditRefundExpense(target)
           : source.concepto !== 'cashback' || normalizeText(target.concepto) === 'cashback')
         && (mode !== 'credito'
           || (!isStatementFee(source.concepto) && !isStatementFee(normalizeText(target.concepto)))
@@ -669,14 +689,14 @@ export const compareBulkExpenses = (importedRows, savedRows, card, mode = 'credi
     if (index >= 0) used.add(index);
     return index >= 0 ? candidates[index] : null;
   };
-  const exactCreditMatches = mode === 'credito' ? imported.map((source) => findMatch(source, 0)) : [];
+  const exactMatches = ['credito', 'debito_abonos'].includes(mode) ? imported.map((source) => findMatch(source, 0)) : [];
   const pairs = imported.map((source, index) => ({
     source,
     sourceIndex: source._lineNumber,
-    target: exactCreditMatches[index] || findMatch(source, oneDay),
+    target: exactMatches[index] || findMatch(source, oneDay),
   }));
   const missing = pairs.filter((pair) => !pair.target).map((pair) => pair.source);
-  const remaining = candidates.filter((row, index) => {
+  const remaining = mode === 'debito_abonos' ? [] : candidates.filter((row, index) => {
     const date = String(row.fecha || '').slice(0, 10);
     return !used.has(index) && (mode !== 'credito' || (date >= from && date <= to));
   });
@@ -689,9 +709,7 @@ export const compareBulkExpenses = (importedRows, savedRows, card, mode = 'credi
       const displayDate = (row) => String(row.imported?.fecha || row.saved?.fecha || '').slice(0, 10);
       displayRows.sort((a, b) => displayDate(a).localeCompare(displayDate(b)));
     }
-    const shownCandidates = mode === 'credito'
-      ? displayRows.flatMap((row) => row.saved ? [row.saved] : [])
-      : candidates;
+    const shownCandidates = displayRows.flatMap((row) => row.saved ? [row.saved] : []);
     return { from, to, totalImported: imported.length, matched: used.size, missing, pairs, displayRows, imported, candidates: shownCandidates, onlyInSystem: remaining };
   }
   const importedDates = [...new Set(imported.map((row) => row.fecha))].sort();
@@ -726,9 +744,25 @@ const CONCEPT_LABELS = {
   [LOAN_TO_CLIENT]: 'Préstamo',
 };
 
-function ExpenseComparisonRows({ comparison, reviewed, setReviewed, conceptOverrides, setConceptOverrides, conceptOptions, mode, exchangeRates, setExchangeRates, loanNames, setLoanNames }) {
+const INSTALLMENT_COUNTS = [2, 3, 4, 5, 6, 9, 12, 24, 36, 72];
+
+function InstallmentSelect({ line, value, onChange }) {
+  return (
+    <select aria-label={`Número de cuotas, línea ${line}`} value={value ?? ''}
+      onClick={(event) => event.stopPropagation()} onChange={(event) => onChange(line, Number(event.target.value))}
+      className="mt-1 block rounded border border-gray-300 bg-white px-1.5 py-1 text-xs text-gray-800">
+      <option value="">Número de cuotas</option>
+      {INSTALLMENT_COUNTS.map((count) => <option key={count} value={count}>{count} cuotas</option>)}
+    </select>
+  );
+}
+
+function ExpenseComparisonRows({ comparison, reviewed, setReviewed, conceptOverrides, setConceptOverrides, conceptOptions, mode, exchangeRates, setExchangeRates, loanNames, setLoanNames, installments, onInstallmentsChange }) {
   return comparison.displayRows.map((displayRow, index) => {
     const { imported, saved, matched } = displayRow;
+    const importedRefund = mode === 'credito' && imported?.concepto === 'cashback';
+    const savedRefund = mode === 'credito' && isCreditRefundExpense(saved);
+    const currentConcept = conceptOverrides[displayRow.sourceIndex] || imported?.concepto;
     const importedKey = `imported-${displayRow.sourceIndex ?? index}`;
     const hasManualReview = Object.prototype.hasOwnProperty.call(reviewed, importedKey);
     const checked = hasManualReview ? Boolean(reviewed[importedKey]) : matched;
@@ -744,7 +778,8 @@ function ExpenseComparisonRows({ comparison, reviewed, setReviewed, conceptOverr
             <input aria-label={`Revisar gasto cargado ${index + 1}`} type="checkbox" checked={checked} onClick={(event) => event.stopPropagation()} onChange={(event) => setReviewed((current) => ({ ...current, [importedKey]: event.target.checked }))} className="mt-0.5" />
             <div className={`min-w-0 flex-1 ${acceptedMatch ? 'text-emerald-900' : checked ? 'text-gray-400 line-through' : 'text-gray-800'}`}>
               <div className="flex flex-wrap items-center gap-2 font-medium">
-                <span>{imported.fecha} · {amountLabel(imported.moneda, imported.monto)}</span>
+                <span>{imported.fecha} · {statementAmountLabel(imported, importedRefund)}</span>
+                {importedRefund && <span className="text-xs font-semibold">Reembolso</span>}
                 {mode === 'debito' && imported.moneda === 'USD' && (!matched || Object.prototype.hasOwnProperty.call(exchangeRates, displayRow.sourceIndex)) && <button type="button" aria-label={`Tipo de cambio línea ${displayRow.sourceIndex}`} onClick={(event) => {
                   event.stopPropagation();
                   setExchangeRates((current) => {
@@ -761,9 +796,12 @@ function ExpenseComparisonRows({ comparison, reviewed, setReviewed, conceptOverr
               </div>}
               {mode === 'debito_abonos' && <span className="block text-xs font-semibold">{imported.concepto === 'pago_tarjeta' ? 'Pago a tarjeta' : 'Ingreso'}</span>}
               <div className={acceptedMatch ? 'text-emerald-700' : 'text-gray-500'}>{imported.notas || ''}</div>
-              {!checked && mode !== 'debito_abonos' && imported.concepto !== 'cashback' && <select aria-label={`Tipo de gasto ${index + 1}`} value={conceptOverrides[displayRow.sourceIndex] || imported.concepto} onClick={(event) => event.stopPropagation()} onChange={(event) => setConceptOverrides((current) => ({ ...current, [displayRow.sourceIndex]: event.target.value }))} className="mt-1 rounded border border-gray-300 bg-white px-1.5 py-1 text-[11px] text-gray-800">
+              {!checked && mode !== 'debito_abonos' && imported.concepto !== 'cashback' && <select aria-label={`Tipo de gasto ${index + 1}`} value={currentConcept} onClick={(event) => event.stopPropagation()} onChange={(event) => setConceptOverrides((current) => ({ ...current, [displayRow.sourceIndex]: event.target.value }))} className="mt-1 rounded border border-gray-300 bg-white px-1.5 py-1 text-[11px] text-gray-800">
                 {conceptOptions.map((concept) => <option key={concept.value} value={concept.value}>{concept.label}</option>)}
               </select>}
+              {!checked && mode === 'credito' && currentConcept === 'deuda_cuotas' && (
+                <InstallmentSelect line={displayRow.sourceIndex} value={installments[displayRow.sourceIndex]} onChange={onInstallmentsChange} />
+              )}
               {!checked && mode === 'debito_gastos' && imported.concepto === LOAN_TO_CLIENT && (
                 <label className="mt-2 block text-xs font-medium text-gray-700" onClick={(event) => event.stopPropagation()}>
                   A quién le prestaste
@@ -778,7 +816,8 @@ function ExpenseComparisonRows({ comparison, reviewed, setReviewed, conceptOverr
         </td>
         <td className={`border-l border-gray-100 p-2 ${acceptedMatch ? 'bg-emerald-100' : 'bg-white'}`}>
           {saved && <div className={acceptedMatch ? 'text-emerald-900' : 'text-indigo-800'}>
-            <span className="font-medium">{String(saved.fecha).slice(0, 10)} · {amountLabel(saved.moneda, saved.monto)}</span>
+            <span className="font-medium">{String(saved.fecha).slice(0, 10)} · {statementAmountLabel(saved, savedRefund)}</span>
+            {savedRefund && <span className="ml-2 text-xs font-semibold">Reembolso</span>}
             {mode === 'debito_abonos' && <span className="block text-xs font-semibold">{normalizeText(saved.concepto).replace(/\s+/g, '_') === 'pago_tarjeta'
               ? `Pago a tarjeta ${String(saved.tarjetaPago || '').toUpperCase()} · Banco ${String(saved.tarjeta || '').toUpperCase()}`
               : `Ingreso · Banco ${String(saved.tarjeta || '').toUpperCase()}`}</span>}
@@ -815,8 +854,11 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
   const [cardSelection, setTarjeta] = useState('');
   const [pdfCreditCard, setPdfCreditCard] = useState('');
   const [pdfStatement, setPdfStatement] = useState(null);
+  const [pdfLines, setPdfLines] = useState(null);
   const [banco, setBanco] = useState('bcp');
-  const [bulkText, setBulkText] = useState('');
+  const [editedBulkText, setBulkText] = useState(null);
+  const fileRequest = useRef(null);
+  const [readingFile, setReadingFile] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -824,6 +866,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
   const [draggingFile, setDraggingFile] = useState(false);
   const [reviewed, setReviewed] = useState({});
   const [conceptOverrides, setConceptOverrides] = useState({});
+  const [installments, setInstallments] = useState({});
   const [loanNames, setLoanNames] = useState({});
   const [paymentCards, setPaymentCards] = useState({});
   const [exchangeRates, setExchangeRates] = useState({});
@@ -907,6 +950,9 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
     return () => { alive = false; };
   }, [userId, currentUser]);
 
+  const bulkText = useMemo(() => editedBulkText ?? (pdfLines ? pdfLinesToBulkText(pdfLines, activeMode) : ''),
+    [editedBulkText, pdfLines, activeMode]);
+  const emptyPdfView = pdfLines && editedBulkText === null && !bulkText.trim();
   const preview = useMemo(() => parseBulkRows(bulkText, activeMode, conceptOptions), [bulkText, activeMode, conceptOptions]);
   const effectiveRows = useMemo(() => ['debito_abonos', 'debito_gastos'].includes(activeMode)
     ? preview.rows.map((row) => ({ ...row, body: { ...row.body, concepto: conceptOverrides[row.lineNumber] || row.body.concepto } }))
@@ -918,57 +964,72 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
       : compareBulkExpenses(effectiveRows, systemRows ?? existingRows, selectedCard, activeMode, exchangeRates)
   ), [effectiveRows, systemRows, existingRows, selectedCard, activeMode, exchangeRates, loadingSystemRows]);
 
+  const resetReview = () => {
+    setReviewed({});
+    setConceptOverrides({});
+    setInstallments({});
+    setLoanNames({});
+    setPaymentCards({});
+    setExchangeRates({});
+  };
+  const changeInstallments = (line, count) => setInstallments((current) => ({ ...current, [line]: count || '' }));
+
   const loadFile = async (file) => {
     if (!file) return;
+    const request = { isPdf: file.name.toLowerCase().endsWith('.pdf') };
+    fileRequest.current = request;
+    setReadingFile(true);
     setError('');
+    setSuccessMsg('');
     try {
-      if (file.name.toLowerCase().endsWith('.pdf')) {
-        const pdfLines = await extractPdfTextLines(file, pdfPassword);
-        const value = pdfLinesToBulkText(pdfLines, activeMode);
-        if (!value.trim()) throw new Error(activeMode === 'debito' ? 'No se encontraron pagos a tarjeta en el PDF.' : activeMode === 'debito_abonos' ? 'No se encontraron abonos en el PDF.' : 'No se encontraron gastos en el PDF.');
-        const detectedCard = activeMode === 'credito' ? bcpCardFromPdf(pdfLines) : '';
-        setPdfStatement(detectedCard ? bcpCycleFromPdf(pdfLines) : null);
+      if (request.isPdf) {
+        const lines = await extractPdfTextLines(file, pdfPassword);
+        if (request !== fileRequest.current) return;
+        const detectedCard = mode === 'credito' ? bcpCardFromPdf(lines) : '';
+        setPdfStatement(detectedCard ? bcpCycleFromPdf(lines) : null);
         setPdfCreditCard(detectedCard);
         if (detectedCard) setTarjeta('');
-        setBulkText(value);
-        setFileName(file.name);
-        setReviewed({});
-        setConceptOverrides({});
-        setLoanNames({});
-        setPaymentCards({});
-        setExchangeRates({});
-        return;
+        setPdfLines(lines);
+        setBulkText(null);
+      } else {
+        const data = await file.arrayBuffer();
+        if (request !== fileRequest.current) return;
+        const lines = spreadsheetToBulkLines(data, file.name, activeMode);
+        if (!lines) throw new Error(activeMode === 'debito_abonos' ? 'Faltan las columnas Fecha y Abonos/Haber.' : 'Faltan las columnas Fecha y Monto/Importe.');
+        if (!lines.length) throw new Error(activeMode === 'debito' ? 'No se encontraron pagos a tarjeta en el archivo.' : activeMode === 'debito_abonos' ? 'No se encontraron abonos en el archivo.' : 'No se encontraron gastos en el archivo.');
+        setPdfCreditCard('');
+        setPdfStatement(null);
+        setPdfLines(null);
+        setBulkText(lines.join('\n'));
       }
-      const lines = spreadsheetToBulkLines(await file.arrayBuffer(), file.name, activeMode);
-      if (!lines) throw new Error(activeMode === 'debito_abonos' ? 'Faltan las columnas Fecha y Abonos/Haber.' : 'Faltan las columnas Fecha y Monto/Importe.');
-      if (!lines.length) throw new Error(activeMode === 'debito' ? 'No se encontraron pagos a tarjeta en el archivo.' : activeMode === 'debito_abonos' ? 'No se encontraron abonos en el archivo.' : 'No se encontraron gastos en el archivo.');
-      setPdfCreditCard('');
-      setPdfStatement(null);
-      setBulkText(lines.join('\n'));
       setFileName(file.name);
-      setReviewed({});
-      setConceptOverrides({});
-      setLoanNames({});
-      setPaymentCards({});
-      setExchangeRates({});
+      resetReview();
     } catch (loadError) {
+      if (request !== fileRequest.current) return;
       const passwordProblem = loadError?.name === 'PasswordException' || /password|contrase/i.test(loadError?.message || '');
       setError(passwordProblem
         ? 'No se pudo desbloquear el PDF. Revisa la contraseña guardada para esta persona e intenta subirlo otra vez.'
         : (loadError?.message || 'No se pudo leer el archivo XLSX o PDF.'));
+    } finally {
+      if (request === fileRequest.current) {
+        fileRequest.current = null;
+        setReadingFile(false);
+      }
     }
   };
 
   const selectDebitView = (view) => {
+    if (view === debitView) return;
+    if (fileRequest.current?.isPdf === false) {
+      fileRequest.current = null;
+      setReadingFile(false);
+    }
     setDebitView(view);
-    setBulkText('');
-    setFileName('');
-    setReviewed({});
-    setConceptOverrides({});
-    setLoanNames({});
-    setPaymentCards({});
-    setExchangeRates({});
+    setBulkText(null);
+    if (!pdfLines) setFileName('');
+    resetReview();
     setError('');
+    setSuccessMsg('');
   };
 
   const loadWorkbook = (event) => {
@@ -989,7 +1050,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
   };
 
   const saveStatementOnly = async () => {
-    if (!statementCardId || saving) return;
+    if (!statementCardId || saving || readingFile) return;
     setSaving(true);
     setError('');
     setSuccessMsg('');
@@ -1005,7 +1066,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
 
   const submitBulk = async (e) => {
     e?.preventDefault?.();
-    if (saving) return;
+    if (saving || readingFile) return;
     setError('');
     setSuccessMsg('');
 
@@ -1042,6 +1103,9 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
     const unnamedLoan = activeMode === 'debito_gastos' && rowsToSave.find((item) => item.body.concepto === LOAN_TO_CLIENT
       && !loanNames[item.lineNumber]?.trim());
     if (unnamedLoan) return setError(`Línea ${unnamedLoan.lineNumber}: indica a quién le prestaste.`);
+    const missingInstallments = activeMode === 'credito' && rowsToSave.find(({ lineNumber, body }) =>
+      (conceptOverrides[lineNumber] || body.concepto) === 'deuda_cuotas' && !INSTALLMENT_COUNTS.includes(installments[lineNumber]));
+    if (missingInstallments) return setError(`Línea ${missingInstallments.lineNumber}: selecciona el número de cuotas.`);
 
     setSaving(true);
     if (statementCardId) {
@@ -1078,6 +1142,8 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
               : {
                 ...item.body,
                 concepto: item.body.concepto === 'cashback' ? 'cashback' : (conceptOverrides[item.lineNumber] || item.body.concepto),
+                ...((conceptOverrides[item.lineNumber] || item.body.concepto) === 'deuda_cuotas'
+                  ? { cuotasMeses: installments[item.lineNumber] } : {}),
                 tarjeta,
                 ...(statementCardId ? { cicloOverride: pdfStatement.due.slice(0, 7) } : {}),
               };
@@ -1113,7 +1179,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
         <h2 className="text-lg font-semibold mb-2">{activeMode === 'debito' ? 'Agregar pagos masivos (Débito)' : activeMode === 'debito_abonos' ? 'Agregar abonos masivos (Débito)' : activeMode === 'debito_gastos' ? 'Agregar gastos masivos (Débito)' : 'Agregar gastos masivos (Crédito)'}</h2>
         <p className="text-sm text-gray-600 mb-4">
           Patron por linea: <code>concepto | moneda | monto | fecha(dd/mm/yyyy) | nota(opcional)</code>.
-          {activeMode === 'debito' ? ' Se importan pagos a tarjeta de Cargos/Debe.' : activeMode === 'debito_abonos' ? ' Se importan movimientos de Abonos/Haber en soles. Se comparan solo cobros recibidos dentro de las fechas del archivo, con un día de margen.' : activeMode === 'debito_gastos' ? ' Se importan todos los cargos positivos de Cargos/Debe, incluidos ITF y pagos a tarjeta. Las devoluciones se omiten.' : ' Los pagos se omiten y las devoluciones se registran como cashback.'}
+          {activeMode === 'debito' ? ' Se importan pagos a tarjeta de Cargos/Debe.' : activeMode === 'debito_abonos' ? ' Se importan movimientos de Abonos/Haber en soles. La comparación busca el mismo monto y tipo, primero en la misma fecha y luego con un día de margen.' : activeMode === 'debito_gastos' ? ' Se importan todos los cargos positivos de Cargos/Debe, incluidos ITF y pagos a tarjeta. Las devoluciones se omiten.' : ' Los pagos se omiten y las devoluciones se registran como cashback.'}
         </p>
         <div className="mb-4 max-w-2xl rounded-xl border border-gray-200 bg-gray-50 p-3">
           <label className="text-sm text-gray-700">
@@ -1158,8 +1224,10 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
             <input type="file" accept=".xlsx,.xls,.csv,text/csv,.pdf,application/pdf" onChange={loadWorkbook} className="hidden" />
           </label>
           {fileName && <span className="text-sm text-gray-600">Archivo: {fileName}</span>}
+          {readingFile && <span role="status" className="text-sm text-gray-600">Leyendo archivo…</span>}
         </div>
 
+        {!readingFile && !error && emptyPdfView && <div className="mb-3 text-sm text-gray-600">El PDF no contiene {activeMode === 'debito' ? 'pagos a tarjeta' : activeMode === 'debito_abonos' ? 'abonos' : 'gastos'} para esta vista.</div>}
         {error && (
           <div className="mb-3 text-sm whitespace-pre-line text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">
             {error}
@@ -1211,7 +1279,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
               aria-label={activeMode === 'debito' ? 'Líneas de pagos' : activeMode === 'debito_abonos' ? 'Líneas de abonos' : 'Líneas de gastos'}
               className="w-full min-h-[220px] border rounded px-3 py-2 font-mono text-sm"
               value={bulkText}
-              onChange={(e) => { setBulkText(e.target.value); setConceptOverrides({}); setLoanNames({}); setPaymentCards({}); setExchangeRates({}); }}
+              onChange={(e) => { setBulkText(e.target.value); resetReview(); }}
               placeholder=""
             />
             <div className="text-xs text-gray-500">
@@ -1250,7 +1318,10 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
                             </select>
                           ) : activeMode === 'debito_gastos'
                             ? conceptOptions.find(({ value }) => value === r.body.concepto)?.label || r.body.concepto
-                            : r.body.concepto}
+                            : isCreditRefundExpense(r.body) ? 'Reembolso' : r.body.concepto}
+                          {!comparison && activeMode === 'credito' && r.body.concepto === 'deuda_cuotas' && (
+                            <InstallmentSelect line={r.lineNumber} value={installments[r.lineNumber]} onChange={changeInstallments} />
+                          )}
                           {activeMode === 'debito_gastos' && r.body.concepto === 'pago_tarjeta' && (
                             <select aria-label={`Tarjeta pagada línea ${r.lineNumber}`} value={paymentCards[r.lineNumber] || suggestedPaymentCard(r.body.notas, cards)}
                               onChange={(event) => setPaymentCards((current) => ({ ...current, [r.lineNumber]: event.target.value }))}
@@ -1263,7 +1334,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
                         <td className="py-1">{r.body.moneda}</td>
                         <td className="py-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span>{amountLabel(r.body.moneda, r.body.monto)}</span>
+                            <span>{statementAmountLabel(r.body, isCreditRefundExpense(r.body))}</span>
                           </div>
                         </td>
                         <td className="py-1">{r.body.fecha}</td>
@@ -1282,7 +1353,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
                 <div className="font-semibold">Ciclo de facturación del PDF · {pdfStatement.from} al {pdfStatement.to}</div>
                 <div>Vence el {pdfStatement.due}</div>
               </div>
-              {statementCardId && <button type="button" onClick={saveStatementOnly} disabled={saving} className="rounded border border-indigo-300 px-3 py-2 text-indigo-800 disabled:opacity-60">
+              {statementCardId && <button type="button" onClick={saveStatementOnly} disabled={saving || readingFile} className="rounded border border-indigo-300 px-3 py-2 text-indigo-800 disabled:opacity-60">
                 Guardar solo fechas
               </button>}
             </div>
@@ -1293,8 +1364,8 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
               <div className="mt-1 text-indigo-800">Fechas de los movimientos: {comparison.from} al {comparison.to} · Coinciden por fecha y monto: {comparison.matched}/{comparison.totalImported} · Faltan en el sistema: {comparison.missing.length}</div>
               <div className="mt-3 max-h-[60vh] overflow-auto rounded-lg border border-indigo-200 bg-white">
                 <table className="min-w-[760px] w-full text-xs">
-                  <thead className="bg-indigo-100 text-indigo-950"><tr><th className="w-1/2 p-2 text-left">Movimientos cargados ({comparison.imported.length})</th><th className="w-1/2 border-l border-indigo-200 p-2 text-left">Movimientos en el sistema ({comparison.candidates.length})</th></tr></thead>
-                  <tbody><ExpenseComparisonRows comparison={comparison} reviewed={reviewed} setReviewed={setReviewed} conceptOverrides={conceptOverrides} setConceptOverrides={setConceptOverrides} conceptOptions={conceptOptions} mode={activeMode} exchangeRates={exchangeRates} setExchangeRates={setExchangeRates} loanNames={loanNames} setLoanNames={setLoanNames} /></tbody>
+                  <thead className="bg-indigo-100 text-indigo-950"><tr><th className="w-1/2 p-2 text-left">Movimientos cargados ({comparison.imported.length})</th><th className="w-1/2 border-l border-indigo-200 p-2 text-left">{activeMode === 'debito_abonos' ? 'Coincidencias en el sistema' : 'Movimientos en el sistema'} ({comparison.candidates.length})</th></tr></thead>
+                  <tbody><ExpenseComparisonRows comparison={comparison} reviewed={reviewed} setReviewed={setReviewed} conceptOverrides={conceptOverrides} setConceptOverrides={setConceptOverrides} conceptOptions={conceptOptions} mode={activeMode} exchangeRates={exchangeRates} setExchangeRates={setExchangeRates} loanNames={loanNames} setLoanNames={setLoanNames} installments={installments} onInstallmentsChange={changeInstallments} /></tbody>
                 </table>
               </div>
             </div>
@@ -1305,7 +1376,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
             </button>
             <button
               type="submit"
-              disabled={saving || (activeMode !== 'debito_gastos' && (activeMode !== 'debito_abonos' || hasAbonoPayments) && !cards.length) || loadingSystemRows || systemRowsError}
+              disabled={saving || readingFile || (activeMode !== 'debito_gastos' && (activeMode !== 'debito_abonos' || hasAbonoPayments) && !cards.length) || loadingSystemRows || systemRowsError}
               className="px-5 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60"
             >
               {saving ? 'Guardando...' : 'Guardar masivo'}

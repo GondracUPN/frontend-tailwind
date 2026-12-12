@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import api from '../api';
-import { isCardRefundExpense, visibleExpenseDetail } from '../utils/expenseConcepts';
+import { isCardRefundExpense, isCreditRefundExpense, visibleExpenseDetail } from '../utils/expenseConcepts';
 
 const TIPO_CAMBIO = 3.7;
 
@@ -218,10 +218,6 @@ const getPaymentAllocation = (g) => {
 const isCardPayment = (g) =>
   g?.metodoPago === 'debito' && String(g?.concepto || '').trim().toLowerCase() === 'pago_tarjeta';
 
-const isCardRefundOrCashback = (g) =>
-  g?.metodoPago === 'credito'
-  && (String(g?.concepto || '').trim().toLowerCase() === 'cashback' || isCardRefundExpense(g));
-
 const monthIndex = (year, month) => year * 12 + month;
 const monthsBetween = (from, to) => {
   const out = [];
@@ -265,7 +261,7 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
   const allByKey = new Map();
   cardKeys.forEach((card) => {
     const configurations = billingByCard[card] || {};
-    const isAutomaticIoCashback = (row) => cardCycleKey(card) === 'io' && isCardRefundOrCashback(row)
+    const isAutomaticIoCashback = (row) => cardCycleKey(card) === 'io' && isCreditRefundExpense(row)
       && !isCardRefundExpense(row) && !row.cicloOverride;
     const cycles = months
       .map(({ year, month }) => {
@@ -314,7 +310,7 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
         if (baseCycleIndex < 0) return;
         const installmentCount = Math.max(1, Math.floor(Number(g.cuotasMeses) || 1));
         const amounts = installmentAmounts(g.monto, installmentCount);
-        const isRefund = isCardRefundOrCashback(g);
+        const isRefund = isCreditRefundExpense(g);
         amounts.forEach((rawAmount, installmentIndex) => {
           const target = cycles[baseCycleIndex + installmentIndex];
           if (!target) return;
@@ -516,7 +512,8 @@ function CardCycleDetail({ card, month, allocatedCycles, onNavigate, onBack, onR
               <h4 className="border-b bg-gray-50 px-3 py-2 font-semibold">{name}</h4>
               <ul className="divide-y">
                 {group.map((item) => {
-                  const detail = visibleExpenseDetail(item, isCardRefundExpense(item) ? 'Devolución' : item.concepto);
+                  const isRefund = isCreditRefundExpense(item);
+                  const detail = visibleExpenseDetail(item, isRefund ? '' : item.concepto);
                   return (
                     <li key={item.id} className="flex items-start justify-between gap-2 px-3 py-2 text-sm">
                       <label className="flex min-w-0 items-start gap-2">
@@ -527,6 +524,7 @@ function CardCycleDetail({ card, month, allocatedCycles, onNavigate, onBack, onR
                         <span className="min-w-0 break-words">
                           <span className="block font-medium">{detail}</span>
                           <span className="text-xs text-gray-600">{String(item.fecha || '').slice(0, 10)}{item.cuotaNumero ? ` · Cuota ${item.cuotaNumero}/${item.cuotasMeses}` : ''}</span>
+                          {isRefund && <span className="ml-2 text-xs font-semibold text-emerald-800">Reembolso</span>}
                         </span>
                       </label>
                       <span className="shrink-0 font-semibold">{format(item.monto)}</span>
