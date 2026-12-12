@@ -4,6 +4,7 @@ import CatalogoAppleAdmin from '../components/CatalogoAppleAdmin';
 import EveryMacImportAdmin from '../components/EveryMacImportAdmin';
 import LoginGastos from './LoginGastos';
 import { EXPENSE_CATEGORY_OPTIONS } from '../utils/expenseConcepts';
+import { getExpenseConcepts, notifyExpenseConceptsChanged } from '../services/expenseConceptCatalog';
 
 const ModalProducto = lazy(() => import('../components/ModalProducto'));
 const PRODUCTOS_CACHE_KEY = 'productos:cache:v2';
@@ -361,14 +362,6 @@ function TarifasAdmin() {
 }
 
 const catalogCsvHint = 'Separado por comas';
-const readCatalogPayload = (data) => ({
-  productOptions: Array.isArray(data?.productOptions)
-    ? data.productOptions
-    : (Array.isArray(data?.products) ? data.products : []),
-  expenseConcepts: Array.isArray(data?.expenseConcepts)
-    ? data.expenseConcepts
-    : (Array.isArray(data?.expenses) ? data.expenses : []),
-});
 const sortProductOptions = (items) => [...items].sort((a, b) => (
   String(a.productType || '').localeCompare(String(b.productType || '')) ||
   String(a.family || '').localeCompare(String(b.family || '')) ||
@@ -387,13 +380,7 @@ const upsertCatalogItem = (items, item, sorter) => {
   return sorter(next);
 };
 
-const invalidateGastosPanelCache = () => {
-  Object.keys(localStorage)
-    .filter((key) => key.startsWith('gastos-panel-cache:'))
-    .forEach((key) => localStorage.removeItem(key));
-};
-
-function CatalogosAdmin() {
+function Catalogos({ isAdmin, userId }) {
   const [productItems, setProductItems] = useState([]);
   const [expenseItems, setExpenseItems] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -424,26 +411,20 @@ function CatalogosAdmin() {
       if (refresh) setRefreshing(true);
       else setLoading(true);
       setMessage('');
-      let data;
-      try {
-        data = await api.get('/catalog');
-      } catch {
-        const [products, expenses] = await Promise.all([
-          api.get('/catalog/product-options'),
-          api.get('/catalog/expense-concepts'),
-        ]);
-        data = { productOptions: products, expenseConcepts: expenses };
-      }
-      const { productOptions, expenseConcepts } = readCatalogPayload(data);
-      setProductItems(sortProductOptions(productOptions));
-      setExpenseItems(sortExpenseConcepts(expenseConcepts));
+      const [products, expenses] = await Promise.allSettled([
+        isAdmin ? api.get('/catalog/product-options', { maxAgeMs: refresh ? 0 : 60_000 }) : [],
+        getExpenseConcepts({ refresh }),
+      ]);
+      if (products.status === 'fulfilled') setProductItems(sortProductOptions(Array.isArray(products.value) ? products.value : []));
+      if (expenses.status === 'fulfilled') setExpenseItems(sortExpenseConcepts(Array.isArray(expenses.value) ? expenses.value : []));
+      if (products.status === 'rejected' || expenses.status === 'rejected') setMessage('No se pudieron cargar todos los catálogos.');
     } catch {
       setMessage('No se pudieron cargar los catalogos.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -468,7 +449,7 @@ function CatalogosAdmin() {
       setSavingExpense(true);
       const created = await api.post('/catalog/expense-concepts', expenseForm);
       setExpenseItems((prev) => upsertCatalogItem(prev, created?.data ?? created, sortExpenseConcepts));
-      invalidateGastosPanelCache();
+      notifyExpenseConceptsChanged(userId);
       setExpenseForm({ label: '', appliesDebit: true, appliesCredit: false, defaultCurrency: 'PEN', category: 'life' });
       setMessage('Concepto de gasto agregado.');
     } catch (err) {
@@ -478,12 +459,13 @@ function CatalogosAdmin() {
     }
   };
 
-  const disableItem = async (id) => {
+  const disableItem = async (id, isExpense) => {
     try {
-      await api.del(`/catalog/items/${id}`);
-      setProductItems((prev) => prev.filter((item) => item.id !== id));
-      setExpenseItems((prev) => prev.filter((item) => item.id !== id));
-      invalidateGastosPanelCache();
+      await api.del(`/catalog/${isExpense ? 'expense-concepts' : 'items'}/${id}`);
+      if (isExpense) {
+        setExpenseItems((prev) => prev.filter((item) => item.id !== id));
+        notifyExpenseConceptsChanged(userId);
+      } else setProductItems((prev) => prev.filter((item) => item.id !== id));
     } catch {
       setMessage('No se pudo desactivar el item.');
     }
@@ -514,16 +496,15 @@ function CatalogosAdmin() {
     <div className="md:col-span-2 rounded-2xl bg-white p-4 shadow">
       <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-xl font-semibold">Catalogos editables</h2>
-          <p className="text-sm text-gray-500">Agrega nuevos modelos de producto y conceptos de gasto sin tocar codigo.</p>
+          <h2 className="text-xl font-semibold">{isAdmin ? 'Catálogos editables' : 'Mis conceptos de débito y crédito'}</h2>
         </div>
         <button onClick={() => load({ refresh: true })} disabled={loading || refreshing} className="rounded bg-gray-200 px-3 py-2 text-sm hover:bg-gray-300 disabled:opacity-60">{refreshing ? 'Refrescando...' : 'Refrescar'}</button>
       </div>
 
       {message && <div className="mb-4 rounded border border-indigo-100 bg-indigo-50 px-3 py-2 text-sm text-indigo-800">{message}</div>}
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <form onSubmit={saveProduct} className="rounded-2xl border border-gray-200 p-4">
+      <div className={`grid gap-4 ${isAdmin ? 'lg:grid-cols-2' : ''}`}>
+        {isAdmin && <form onSubmit={saveProduct} className="rounded-2xl border border-gray-200 p-4">
           <h3 className="mb-3 font-semibold">Nuevo modelo / opcion de producto</h3>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-sm">
@@ -604,23 +585,23 @@ function CatalogosAdmin() {
             </label>
           </div>
           <button disabled={loading || savingProduct} className="mt-3 rounded bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">{savingProduct ? 'Guardando...' : 'Agregar opcion'}</button>
-        </form>
+        </form>}
 
         <form onSubmit={saveExpense} className="rounded-2xl border border-gray-200 p-4">
           <h3 className="mb-3 font-semibold">Nuevo concepto de gasto</h3>
           <div className="grid gap-3">
             <label className="text-sm">
               <span className="mb-1 block text-gray-600">Concepto</span>
-              <input className="w-full rounded border px-3 py-2" value={expenseForm.label} onChange={(e) => setExpenseForm((prev) => ({ ...prev, label: e.target.value }))} placeholder="Servicios" required />
+              <input className="w-full rounded border px-3 py-2" value={expenseForm.label} onChange={(e) => setExpenseForm((prev) => ({ ...prev, label: e.target.value }))} placeholder="Servicios" maxLength={140} required />
             </label>
             <div className="grid gap-2 sm:grid-cols-3">
               <label className="inline-flex items-center gap-2 rounded border px-3 py-2 text-sm">
                 <input type="checkbox" checked={expenseForm.appliesDebit} onChange={(e) => setExpenseForm((prev) => ({ ...prev, appliesDebit: e.target.checked }))} />
-                Debito
+                Débito
               </label>
               <label className="inline-flex items-center gap-2 rounded border px-3 py-2 text-sm">
                 <input type="checkbox" checked={expenseForm.appliesCredit} onChange={(e) => setExpenseForm((prev) => ({ ...prev, appliesCredit: e.target.checked }))} />
-                Credito
+                Crédito
               </label>
               <select className="rounded border px-3 py-2 text-sm" value={expenseForm.defaultCurrency} onChange={(e) => setExpenseForm((prev) => ({ ...prev, defaultCurrency: e.target.value }))}>
                 <option value="PEN">Soles</option>
@@ -640,31 +621,79 @@ function CatalogosAdmin() {
         </form>
       </div>
 
-      <div className="mt-5 grid gap-4 lg:grid-cols-2">
-        <div className="rounded-2xl border border-gray-200 p-4">
+      <div className={`mt-5 grid gap-4 ${isAdmin ? 'lg:grid-cols-2' : ''}`}>
+        {isAdmin && <div className="rounded-2xl border border-gray-200 p-4">
           <h3 className="mb-3 font-semibold">Opciones agregadas</h3>
           <div className="max-h-72 overflow-auto text-sm">
             {productItems.length === 0 ? <p className="text-gray-500">Sin opciones personalizadas.</p> : productItems.map((item) => (
               <div key={item.id} className="flex items-center justify-between gap-3 border-t py-2">
                 <span>{item.productType} · {item.family} · {item.value}</span>
-                <button onClick={() => disableItem(item.id)} className="text-red-600 hover:underline">Quitar</button>
+                <button onClick={() => disableItem(item.id, false)} className="text-red-600 hover:underline">Quitar</button>
               </div>
             ))}
           </div>
-        </div>
+        </div>}
         <div className="rounded-2xl border border-gray-200 p-4">
           <h3 className="mb-3 font-semibold">Conceptos agregados</h3>
           <div className="max-h-72 overflow-auto text-sm">
             {expenseItems.length === 0 ? <p className="text-gray-500">Sin conceptos personalizados.</p> : expenseItems.map((item) => (
               <div key={item.id} className="flex items-center justify-between gap-3 border-t py-2">
-                <span>{item.label} · {[item.appliesDebit ? 'Debito' : '', item.appliesCredit ? 'Credito' : ''].filter(Boolean).join(' / ')}</span>
-                <button onClick={() => disableItem(item.id)} className="text-red-600 hover:underline">Quitar</button>
+                <span>{item.label} · {[item.appliesDebit ? 'Débito' : '', item.appliesCredit ? 'Crédito' : ''].filter(Boolean).join(' / ')}</span>
+                <button onClick={() => disableItem(item.id, true)} className="text-red-600 hover:underline">Quitar</button>
               </div>
             ))}
           </div>
         </div>
       </div>
     </div>
+  );
+}
+
+function PreferenciasAnalisisGastos() {
+  const [showInvestmentBolsa, setShowInvestmentBolsa] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    api.get('/auth/me/expense-analysis')
+      .then((preferences) => {
+        if (active) setShowInvestmentBolsa(preferences.showInvestmentBolsa);
+      })
+      .catch(() => {
+        if (active) setError('No se pudo cargar la preferencia.');
+      });
+    return () => { active = false; };
+  }, []);
+
+  const updateVisibility = async (visible) => {
+    setSaving(true);
+    setError('');
+    try {
+      const preferences = await api.patch('/auth/me/expense-analysis', { showInvestmentBolsa: visible });
+      setShowInvestmentBolsa(preferences.showInvestmentBolsa);
+    } catch {
+      setError('No se pudo guardar la preferencia.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="rounded-2xl border border-gray-200 bg-white p-4">
+      <h2 className="mb-3 text-xl font-semibold">Análisis de gastos</h2>
+      <label className="flex items-center gap-2 text-sm text-gray-700">
+        <input
+          type="checkbox"
+          checked={showInvestmentBolsa === true}
+          disabled={showInvestmentBolsa == null || saving}
+          onChange={(e) => updateVisibility(e.target.checked)}
+        />
+        Mostrar Inversión Bolsa
+      </label>
+      {saving && <p role="status" className="mt-2 text-sm text-gray-500">Guardando…</p>}
+      {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+    </section>
   );
 }
 
@@ -687,6 +716,7 @@ export default function Servicios({ setVista }) {
     localStorage.removeItem('user');
     setToken(null);
     setUser(null);
+    window.dispatchEvent(new Event('auth:changed'));
   };
 
   if (!isLogged) {
@@ -701,38 +731,11 @@ export default function Servicios({ setVista }) {
     );
   }
 
-  if (!isAdmin) {
-    return (
-      <div className="min-h-screen p-6 bg-gray-50 flex items-center justify-center">
-        <div className="bg-white border rounded-xl shadow p-6 w-full max-w-lg">
-          <h1 className="text-xl font-semibold mb-2">Acceso restringido</h1>
-          <p className="text-sm text-gray-600 mb-4">
-            Necesitas permisos de administrador para entrar a Servicios.
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <button
-              onClick={handleLogout}
-              className="px-4 py-2 bg-gray-800 text-white rounded hover:bg-gray-900"
-            >
-              Cerrar sesión
-            </button>
-            <button
-              onClick={() => setVista('home')}
-              className="px-4 py-2 bg-white border rounded shadow-sm hover:bg-gray-100"
-            >
-              ← Volver
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="min-h-screen p-6 space-y-6">
       <div className="flex justify-between items-center">
         <div className="flex items-center gap-3">
-          <h1 className="text-2xl font-semibold">Servicios (Admin)</h1>
+          <h1 className="text-2xl font-semibold">{isAdmin ? 'Servicios (Admin)' : 'Servicios'}</h1>
           <span className="text-sm text-gray-500">{user?.username}</span>
         </div>
         <div className="flex items-center gap-3">
@@ -752,12 +755,10 @@ export default function Servicios({ setVista }) {
       </div>
 
       <div className="grid md:grid-cols-2 gap-6">
-        <UsuariosAdmin />
-        <InventarioAdmin onIrProductos={() => setVista('productos')} />
-        <TarifasAdmin />
-        <CatalogosAdmin />
-        <EveryMacImportAdmin />
-        <CatalogoAppleAdmin />
+        {isAdmin && <><UsuariosAdmin /><InventarioAdmin onIrProductos={() => setVista('productos')} /><TarifasAdmin /></>}
+        <Catalogos key={user.id} isAdmin={isAdmin} userId={user.id} />
+        {!isAdmin && <PreferenciasAnalisisGastos key={`analisis-${user.id}`} />}
+        {isAdmin && <><EveryMacImportAdmin /><CatalogoAppleAdmin /></>}
       </div>
     </div>
   );

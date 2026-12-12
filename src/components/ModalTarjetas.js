@@ -1,7 +1,8 @@
 // src/components/ModalTarjetas.jsx
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { API_URL } from '../api';
 import CloseX from './CloseX';
+import OrdenTarjetas from './OrdenTarjetas';
 
 const CARD_OPTIONS = [
   { value: 'interbank', label: 'Interbank' },
@@ -13,8 +14,9 @@ const CARD_OPTIONS = [
   { value: 'saga',      label: 'Saga'      },
 ];
 
-export default function ModalTarjetas({ onClose, onSaved, userId }) {
-  const [tab, setTab] = useState('add'); // add | line
+export default function ModalTarjetas({ onClose, onSaved, userId, orderedCards, onMoveCard }) {
+  const [tab, setTab] = useState('add');
+  const titleId = useId();
   const [cards, setCards] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -108,19 +110,22 @@ export default function ModalTarjetas({ onClose, onSaved, userId }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-neutral-900/50 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" onClick={(e)=>{ if(e.target===e.currentTarget) onClose?.(); }}>
-      <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl ring-1 ring-gray-200 p-6 relative max-h-[90vh] overflow-y-auto" onClick={(e)=>e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 bg-neutral-900/50 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={(e)=>{ if(e.target===e.currentTarget) onClose?.(); }}>
+      <div className={`w-full ${tab === 'order' ? 'max-w-3xl' : 'max-w-lg'} bg-white rounded-2xl shadow-2xl ring-1 ring-gray-200 p-6 relative max-h-[90vh] overflow-y-auto`} onClick={(e)=>e.stopPropagation()}>
         <CloseX onClick={onClose} />
-        <h2 className="text-lg font-semibold mb-3">Tarjetas de crédito</h2>
+        <h2 id={titleId} className="text-lg font-semibold mb-3">Tarjetas de crédito</h2>
 
-        <div className="flex gap-2 mb-4">
+        <div className="flex flex-wrap gap-2 mb-4">
           <button className={`px-3 py-1.5 rounded ${tab==='add'?'bg-indigo-600 text-white':'bg-gray-100'}`} onClick={()=>setTab('add')}>Agregar tarjeta</button>
           <button className={`px-3 py-1.5 rounded ${tab==='line'?'bg-indigo-600 text-white':'bg-gray-100'}`} onClick={()=>setTab('line')} disabled={loading || cards.length === 0} title={cards.length===0 ? 'Primero agrega una tarjeta' : ''}>Cambiar línea</button>
+          {onMoveCard && <button type="button" className={`px-3 py-1.5 rounded ${tab === 'order' ? 'bg-indigo-600 text-white' : 'bg-gray-100'}`} onClick={() => setTab('order')}>Cambiar orden</button>}
         </div>
 
-        {err && (<div className="mb-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">{err}</div>)}
+        {err && tab !== 'order' && (<div className="mb-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">{err}</div>)}
 
-        {tab === 'add' ? (
+        {tab === 'order' ? (
+          <OrdenTarjetas cards={orderedCards} onMove={onMoveCard} onDone={onClose} />
+        ) : tab === 'add' ? (
           <form className="grid gap-3" onSubmit={add}>
             <label className="text-sm">
               <span className="block text-gray-600 mb-1">Tarjeta</span>

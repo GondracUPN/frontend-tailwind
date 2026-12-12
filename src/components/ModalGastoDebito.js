@@ -7,6 +7,8 @@ import CloseX from './CloseX';
 import { createExpenseWithDuplicateCheck, ExpenseDuplicateCancelledError } from '../utils/createExpense';
 import { currentMonthlyExpenseRows, restoreMonthlyExpense } from '../utils/monthlyExpenses';
 import { formatPending500, getPending500 } from '../utils/pending500';
+import { isCapitalMovementConcept, isLoanToClientConcept, LOAN_TO_CLIENT, normalizeDebitConcept } from '../utils/expenseConcepts';
+import { NuevoPrestamoForm } from './PrestamoClienteForms';
 
 const BANKS_DEBITO = [
   { value: 'bcp', label: 'BCP' },
@@ -38,6 +40,7 @@ const BASE_CONCEPTOS_DEBITO = [
   { value: 'cashback', label: 'Cashback / Devolucion' },
   { value: 'gastos_recurrentes', label: 'Gastos mensuales' },
   { value: 'pago_tarjeta', label: 'Pago Tarjeta' },
+  { value: LOAN_TO_CLIENT, label: 'Préstamo' },
 ];
 
 const normConcept = (raw) => {
@@ -73,6 +76,7 @@ const isFlexibleMoneda = (c) => {
 };
 
 const toDebitConceptValue = (value) => {
+  if (isLoanToClientConcept(value)) return LOAN_TO_CLIENT;
   const n = normConcept(value);
   if (n === 'ingreso') return 'ingresos';
   if (n === 'gusto') return 'gustos';
@@ -90,7 +94,10 @@ export default function ModalGastoDebito({
 }) {
   const [concepto, setConcepto] = useState(() => toDebitConceptValue(defaultConcept));
   const customConcepts = useMemo(
-    () => (Array.isArray(expenseConcepts) ? expenseConcepts : []).filter((item) => item.appliesDebit),
+    () => (Array.isArray(expenseConcepts) ? expenseConcepts : []).filter((item) => item.appliesDebit
+      && !isCapitalMovementConcept(item.value) && !isLoanToClientConcept(item.label)
+      && !BASE_CONCEPTOS_DEBITO.some((option) => normConcept(option.value) === normConcept(item.value)
+        || normalizeDebitConcept(option.label) === normalizeDebitConcept(item.label))),
     [expenseConcepts],
   );
   const [monthlySchedules, setMonthlySchedules] = useState([]);
@@ -386,23 +393,28 @@ export default function ModalGastoDebito({
   })();
 
   const pending500 = getPending500(monto, cantidad500);
+  const loanSelected = concepto === LOAN_TO_CLIENT;
+  const conceptField = (
+    <label className="text-sm">
+      <span className="block text-gray-600 mb-1">Concepto</span>
+      <select className="w-full border rounded px-3 py-2" value={concepto} onChange={(e) => handleConceptChange(e.target.value)}>
+        {conceptoOptions.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+      </select>
+    </label>
+  );
   return (
     <div className="fixed inset-0 z-50 bg-neutral-900/50 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" onClick={(e)=>{ if(e.target===e.currentTarget) onClose?.(); }}>
       <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl ring-1 ring-gray-200 p-6 relative max-h-[90vh] overflow-y-auto" onClick={(e)=>e.stopPropagation()}>
         <CloseX onClick={onClose} />
-        <h2 className="text-lg font-semibold mb-3">Agregar gasto (Débito)</h2>
+        <h2 className="text-lg font-semibold mb-3">{loanSelected ? 'Registrar préstamo (Débito)' : 'Agregar gasto (Débito)'}</h2>
 
         {error && <div className="mb-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">{error}</div>}
 
-        <form className="grid gap-3" onSubmit={submit}>
-          <label className="text-sm">
-                        <span className="block text-gray-600 mb-1">Concepto</span>
-            <select className="w-full border rounded px-3 py-2" value={concepto} onChange={(e)=>handleConceptChange(e.target.value)}>
-              {conceptoOptions.map((c) => (
-                <option key={c.value} value={c.value}>{c.label}</option>
-              ))}
-            </select>
-          </label>
+        {loanSelected ? <>
+          {conceptField}
+          <NuevoPrestamoForm ownerUserId={userId} onCancel={onClose} onSaved={onSaved} />
+        </> : <form className="grid gap-3" onSubmit={submit}>
+          {conceptField}
 
           {showPagoTarjeta ? (
             <>
@@ -649,7 +661,7 @@ export default function ModalGastoDebito({
             <button type="submit" disabled={saving || (concepto==='pago_tarjeta' && !cards.length)} className="px-5 py-2 rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60">{saving && savingAction === 'save' ? 'Guardando...' : 'Guardar'}</button>
             <button type="button" onClick={(e)=>submit(e, 'continue')} disabled={saving || (concepto==='pago_tarjeta' && !cards.length)} className="px-4 py-2 rounded border border-emerald-600 text-emerald-700 hover:bg-emerald-50 disabled:opacity-60">{saving && savingAction === 'continue' ? 'Guardando...' : 'Guardar y continuar'}</button>
           </div>
-        </form>
+        </form>}
       </div>
     </div>
   );

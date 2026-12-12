@@ -7,7 +7,7 @@ export const COBRO_BANCOS = { bcp: 'BCP', interbank: 'Interbank', bbva: 'BBVA', 
 // Cobros de venta y depósitos de efectivo. Se usa en Gastos y dentro de D.Extra.
 export default function CobroVentaForm({ gasto, onCancel, onSaved, compact = false }) {
   const isX500 = gasto.salePaymentType === 'debt';
-  const isCash = gasto.salePaymentType === 'cash';
+  const isCash = gasto.salePaymentType === 'cash' && !gasto.saleClientDebt;
   const total = Number(gasto.monto || 0);
   const received = Number(gasto.saleReceivedAmount || 0);
   const remaining = Math.max(0, Math.round((total - received) * 100) / 100);
@@ -42,6 +42,7 @@ export default function CobroVentaForm({ gasto, onCancel, onSaved, compact = fal
 
   const save = async (event) => {
     event.preventDefault();
+    if (saving) return;
     setError('');
     const rate = Number(exchangeRate);
     if (exchangeRate && (!Number.isFinite(rate) || rate <= 0)) return setError('Ingresa un tipo de cambio válido.');
@@ -49,7 +50,7 @@ export default function CobroVentaForm({ gasto, onCancel, onSaved, compact = fal
     if (hasPaymentInput) {
       if (!paidAt) return setError('Indica la fecha del pago.');
       if (useCount && (!Number.isInteger(Number(paymentCount)) || Number(paymentCount) < 1)) return setError('Indica cuántos pagos de S/ 500 recibiste.');
-      if (!useCount && (!Number.isFinite(previewPayment) || previewPayment <= 0 || Math.round(previewPayment * 100) !== previewPayment * 100)) return setError('Ingresa un monto válido.');
+      if (!useCount && (!Number.isFinite(previewPayment) || previewPayment <= 0 || Math.round(previewPayment * 100) / 100 !== previewPayment)) return setError('Ingresa un monto válido.');
       if (previewPayment > remaining) return setError(`El pago no puede superar ${money(remaining)}.`);
     }
     setSaving(true);
@@ -73,7 +74,7 @@ export default function CobroVentaForm({ gasto, onCancel, onSaved, compact = fal
       <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-center text-xs text-slate-600">
         <div>Total<strong className="block text-sm tabular-nums text-slate-900">{money(total)}</strong></div>
         <div>{isCash ? 'Depositado' : 'Recibido'}<strong className="block text-sm tabular-nums text-emerald-700">{money(received)}</strong></div>
-        <div>{isCash ? 'Por depositar' : 'Pendiente'}<strong className="block text-sm tabular-nums text-amber-800">{money(remaining)}</strong></div>
+        <div>{isCash ? 'Por depositar' : gasto.saleClientDebt ? 'Deuda' : 'Pendiente'}<strong className="block text-sm tabular-nums text-amber-800">{money(remaining)}</strong></div>
       </div>
       {history.length > 0 && <div className={compact ? '' : 'rounded-xl border border-slate-200 p-3'}>
         <h3 className="mb-2 text-sm font-semibold">{isCash ? 'Depósitos registrados' : 'Pagos registrados'}</h3>

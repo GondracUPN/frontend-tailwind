@@ -22,6 +22,7 @@ const CREDIT_CONCEPTS = [
   { value: 'Reinicio', api: 'reinicio' },
   { value: 'Gastos mensuales', api: 'gastos_recurrentes', needsDetalleMensual: true },
   { value: 'Desgravamen', api: 'desgravamen' },
+  { value: 'Intereses', api: 'intereses' },
   { value: 'Deuda en cuotas', api: 'deuda_cuotas', needsCuotas: true },
   { value: 'Cashback reembolso', api: 'cashback' },
 ];

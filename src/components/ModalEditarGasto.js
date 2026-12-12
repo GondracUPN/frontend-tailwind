@@ -1,25 +1,32 @@
 // src/components/ModalEditarGasto.jsx
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { API_URL } from '../api';
 import { localDateInputValue } from '../utils/dates';
-import { isTechnicalExpenseNote, visibleExpenseNotes } from '../utils/expenseConcepts';
+import { isCapitalMovementConcept, isLoanToClientConcept, isTechnicalExpenseNote, LOAN_TO_CLIENT, normalizeDebitConcept, visibleExpenseNotes } from '../utils/expenseConcepts';
 import CloseX from './CloseX';
 import { formatPending500, getPending500 } from '../utils/pending500';
-import { CLASIFICACIONES_GASTO } from '../services/finanzas';
 
 const BANKS_DEBITO = [
   { value: 'bcp', label: 'BCP' },
   { value: 'interbank', label: 'Interbank' },
   { value: 'bbva', label: 'BBVA' },
 ];
+const LOAN_ACCOUNTS = [{ value: 'efectivo', label: 'Efectivo' }, ...BANKS_DEBITO, { value: 'io', label: 'iO' }];
+const EMPTY_CONCEPTS = [];
 
-const normalizeEditConcept = (g, isCredito) => (
-  !isCredito && String(g?.concepto || '').toLowerCase() === 'inversion'
-    ? 'bolsa'
-    : (g?.concepto || '')
-);
+const normalizeEditConcept = (g, isCredito) => {
+  const concept = g?.concepto || '';
+  if (isCredito) return concept;
+  if (isLoanToClientConcept(concept)) return LOAN_TO_CLIENT;
+  switch (normalizeDebitConcept(concept)) {
+    case 'inversion': return 'bolsa';
+    case 'gusto': return 'gustos';
+    case 'ingreso': return 'ingresos';
+    default: return concept;
+  }
+};
 
-export default function ModalEditarGasto({ gasto, onClose, onSaved }) {
+export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConcepts = EMPTY_CONCEPTS, externalUserId }) {
   const isCredito = gasto?.metodoPago === 'credito';
   const [monto, setMonto] = useState(String(Math.abs(Number(gasto?.monto ?? 0)) || ''));
   const [cantidad500, setCantidad500] = useState(gasto?.cantidad500 ? String(gasto.cantidad500) : '');
@@ -30,18 +37,18 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const [concepto, setConcepto] = useState(() => normalizeEditConcept(gasto, isCredito));
+  const [persona, setPersona] = useState(gasto?.prestamoPersona || '');
   const [tarjeta, setTarjeta] = useState(gasto?.tarjeta || '');
   const [tarjetaPago, setTarjetaPago] = useState(gasto?.tarjetaPago || '');
   const [moneda, setMoneda] = useState(gasto?.moneda || 'PEN');
   const [tipoCambio, setTipoCambio] = useState(gasto?.tasaUsdPen ? String(Number(gasto.tasaUsdPen)) : '');
-  const [clasificacion, setClasificacion] = useState(gasto?.clasificacionFinanciera || '');
-  const [ventaVinculadaId, setVentaVinculadaId] = useState(gasto?.ventaVinculadaId ? String(gasto.ventaVinculadaId) : '');
-  const [productoVinculadoId, setProductoVinculadoId] = useState(gasto?.productoVinculadoId ? String(gasto.productoVinculadoId) : '');
   const [cards, setCards] = useState([]);
   const [loadingCards, setLoadingCards] = useState(false);
-  const [customConcepts, setCustomConcepts] = useState([]);
+  const titleId = useId();
 
-  const titulo = isCredito ? 'Editar gasto (Crédito)' : 'Editar gasto (Débito)';
+  const wasLoan = !isCredito && isLoanToClientConcept(gasto?.concepto);
+  const titulo = wasLoan ? 'Editar préstamo' : isCredito ? 'Editar gasto (Crédito)' : 'Editar gasto (Débito)';
+  const isLoan = !isCredito && concepto === LOAN_TO_CLIENT;
 
   const conceptoOptions = useMemo(() => {
     const base = isCredito
@@ -54,6 +61,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved }) {
         { value: 'reinicio', label: 'Reinicio' },
         { value: 'gastos_recurrentes', label: 'Gastos mensuales' },
         { value: 'desgravamen', label: 'Desgravamen' },
+        { value: 'intereses', label: 'Intereses' },
         { value: 'deuda_cuotas', label: 'Deuda en cuotas' },
         { value: 'cashback', label: 'Cashback reembolso' },
       ]
@@ -67,41 +75,28 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved }) {
       { value: 'transporte', label: 'Transporte' },
       { value: 'gastos_recurrentes', label: 'Gastos mensuales' },
       { value: 'pago_tarjeta', label: 'Pago Tarjeta' },
+      { value: LOAN_TO_CLIENT, label: 'Préstamo' },
     ];
-    const custom = customConcepts
+    const custom = expenseConcepts
       .filter((item) => (isCredito ? item.appliesCredit : item.appliesDebit))
       .map((item) => ({ value: item.value, label: item.label }));
     const merged = [...base];
     custom.forEach((item) => {
-      if (!merged.some((option) => option.value === item.value)) merged.push(item);
+      if (!isCredito && (isCapitalMovementConcept(item.value) || isLoanToClientConcept(item.label))) return;
+      if (!merged.some((option) => isCredito ? option.value === item.value
+        : normalizeDebitConcept(option.value) === normalizeDebitConcept(item.value)
+          || normalizeDebitConcept(option.label) === normalizeDebitConcept(item.label))) merged.push(item);
     });
     const current = normalizeEditConcept(gasto, isCredito);
     if (current && !merged.some((option) => option.value === current)) {
       merged.push({ value: current, label: String(current).replace(/_/g, ' ') });
     }
     return merged;
-  }, [customConcepts, gasto, isCredito]);
-
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      try {
-        const token = localStorage.getItem('token');
-        const res = await fetch(`${API_URL}/catalog/expense-concepts`, {
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        });
-        if (!res.ok) throw new Error('catalog');
-        const rows = await res.json();
-        if (alive) setCustomConcepts(Array.isArray(rows) ? rows : []);
-      } catch {
-        if (alive) setCustomConcepts([]);
-      }
-    })();
-    return () => { alive = false; };
-  }, []);
+  }, [expenseConcepts, gasto, isCredito]);
 
   useEffect(() => {
     setConcepto(normalizeEditConcept(gasto, isCredito));
+    setPersona(gasto.prestamoPersona || '');
     setTarjeta(gasto.tarjeta || '');
     setTarjetaPago(gasto.tarjetaPago || '');
     setMoneda(gasto.moneda || 'PEN');
@@ -121,7 +116,8 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved }) {
       try {
         setLoadingCards(true);
         const token = localStorage.getItem('token');
-        const res = await fetch(`${API_URL}/cards`, { headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
+        const query = externalUserId == null ? '' : `?userId=${encodeURIComponent(String(externalUserId))}`;
+        const res = await fetch(`${API_URL}/cards${query}`, { headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
         const data = await res.json();
         if (!alive) return;
         setCards(Array.isArray(data) ? data : []);
@@ -132,7 +128,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved }) {
       }
     })();
     return () => { alive = false; };
-  }, [isCredito, concepto]);
+  }, [isCredito, concepto, externalUserId]);
 
   const submit = async (e) => {
     e?.preventDefault?.();
@@ -140,6 +136,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved }) {
     setErr('');
     const n = Number(monto);
     if (!isFinite(n) || n <= 0) return setErr('Monto inválido.');
+    if (isLoan && !persona.trim()) return setErr('Indica a quién le prestaste.');
     const isIngresoEn500 = !isCredito && ['ingreso', 'ingresos'].includes(concepto) && moneda === 'PEN' && ingresoEn500;
     if (isIngresoEn500 && (!Number.isInteger(Number(cantidad500)) || Number(cantidad500) < 1 || Number(cantidad500) * 500 > n)) {
       return setErr('La cantidad x500 no puede superar el monto del ingreso.');
@@ -164,13 +161,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved }) {
       body.cantidad500 = isIngresoEn500 ? Number(cantidad500) : null;
       body.destinatario500 = isIngresoEn500 ? destinatario500 : null;
       if (concepto) body.concepto = concepto;
-      if (clasificacion !== (gasto.clasificacionFinanciera || '')
-        || ventaVinculadaId !== String(gasto.ventaVinculadaId || '')
-        || productoVinculadoId !== String(gasto.productoVinculadoId || '')) {
-        body.clasificacionFinanciera = clasificacion || null;
-        body.ventaVinculadaId = ventaVinculadaId ? Number(ventaVinculadaId) : null;
-        body.productoVinculadoId = productoVinculadoId ? Number(productoVinculadoId) : null;
-      }
+      if (isLoan) body.prestamoPersona = persona.trim();
       if (isCredito) {
         if (tarjeta) body.tarjeta = tarjeta;
       } else {
@@ -187,12 +178,16 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved }) {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) {
+        const error = await res.json().catch(() => null);
+        const message = error?.message;
+        throw new Error((Array.isArray(message) ? message.join(' · ') : message) || 'No se pudo actualizar.');
+      }
       const data = await res.json();
       onSaved?.(data);
     } catch (e) {
       console.error('[ModalEditarGasto] patch:', e);
-      setErr('No se pudo actualizar.');
+      setErr(e.message || 'No se pudo actualizar.');
     } finally {
       setSaving(false);
     }
@@ -203,13 +198,14 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved }) {
   if (!gasto) return null;
 
   const pending500 = getPending500(monto, cantidad500);
+  const debitAccounts = isLoan || wasLoan ? LOAN_ACCOUNTS : BANKS_DEBITO;
   return (
-    <div className="fixed inset-0 z-50 bg-neutral-900/50 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" onClick={handleOverlay}>
+    <div className="fixed inset-0 z-50 bg-neutral-900/50 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={handleOverlay}>
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl ring-1 ring-gray-200 p-6 relative max-h-[90vh] overflow-y-auto" onClick={(e)=>e.stopPropagation()}>
         <CloseX onClick={onClose} />
-        <h2 className="text-lg font-semibold mb-3">{titulo}</h2>
+        <h2 id={titleId} className="text-lg font-semibold mb-3">{titulo}</h2>
 
-        {err && <div className="mb-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">{err}</div>}
+        {err && <div role="alert" className="mb-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">{err}</div>}
 
         <div className="mb-2 text-xs text-gray-600">
           <div>Concepto: <b className="capitalize">{String(gasto.concepto || '').toLowerCase() === 'bolsa' || (!isCredito && String(gasto.concepto || '').toLowerCase() === 'inversion') ? 'Bolsa' : String(gasto.concepto || '').replace(/_/g,' ')}</b></div>
@@ -226,6 +222,11 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved }) {
             </select>
           </label>
 
+          {isLoan && <label className="text-sm">
+            <span className="mb-1 block text-gray-600">A quién le prestaste</span>
+            <input className="w-full rounded border px-3 py-2" maxLength={80} value={persona} onChange={(event) => setPersona(event.target.value)} />
+          </label>}
+
           {isCredito ? (
             <label className="text-sm">
               <span className="block text-gray-600 mb-1">Tarjeta</span>
@@ -237,9 +238,10 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved }) {
             </label>
           ) : (
             <label className="text-sm">
-              <span className="block text-gray-600 mb-1">Débito (banco)</span>
+              <span className="block text-gray-600 mb-1">{isLoan || wasLoan ? 'Cuenta de origen' : 'Débito (banco)'}</span>
               <select className="w-full border rounded px-3 py-2" value={tarjeta} onChange={(e)=>setTarjeta(e.target.value)}>
-                {BANKS_DEBITO.map(b => <option key={b.value} value={b.value}>{b.label}</option>)}
+                {(isLoan || wasLoan) && !debitAccounts.some((account) => account.value === tarjeta) && <option value={tarjeta}>{tarjeta || 'Seleccionar cuenta'}</option>}
+                {debitAccounts.map(b => <option key={b.value} value={b.value}>{b.label}</option>)}
               </select>
             </label>
           )}
@@ -297,25 +299,6 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved }) {
             <span className="block text-gray-600 mb-1">Notas</span>
             <input className="w-full border rounded px-3 py-2" value={notas} onChange={(e)=>setNotas(e.target.value)} placeholder="Opcional" />
           </label>
-
-          {!['ingreso', 'ingresos'].includes(concepto) && (
-            <details className="rounded-lg border border-gray-200 p-3 text-sm" open={Boolean(clasificacion)}>
-              <summary className="cursor-pointer text-gray-700">Clasificación financiera <span className="text-xs text-gray-500">(opcional)</span></summary>
-              <div className="mt-2 grid gap-2">
-                <select aria-label="Clasificación financiera" className="w-full border rounded px-3 py-2" value={clasificacion} onChange={(e) => setClasificacion(e.target.value)}>
-                  <option value="">Sin clasificar</option>
-                  {CLASIFICACIONES_GASTO.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-                {['costo_directo', 'comision_venta'].includes(clasificacion) && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="block text-xs text-gray-600">Venta n.º<input inputMode="numeric" className="mt-1 w-full border rounded px-2 py-1.5" value={ventaVinculadaId} onChange={(e) => setVentaVinculadaId(e.target.value.replace(/\D/g, ''))} placeholder="Opcional" /></label>
-                    <label className="block text-xs text-gray-600">Producto n.º<input inputMode="numeric" className="mt-1 w-full border rounded px-2 py-1.5" value={productoVinculadoId} onChange={(e) => setProductoVinculadoId(e.target.value.replace(/\D/g, ''))} placeholder="Opcional" /></label>
-                  </div>
-                )}
-                {clasificacion === 'costo_inventario' && <p className="text-xs text-gray-500">Las compras de inventario no se cuentan como gasto operativo del mes.</p>}
-              </div>
-            </details>
-          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" className="px-4 py-2 rounded bg-gray-200 text-gray-800 hover:bg-gray-300" onClick={onClose}>Cancelar</button>

@@ -9,7 +9,292 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as pdfjsLib from 'pdfjs-dist/webpack';
 import { createExpenseWithDuplicateCheck } from '../utils/createExpense';
 import * as XLSX from 'xlsx';
-import ModalGastoCreditoMasivo, { compareBulkExpenses, debitPaymentBody, parseBulkRows, pdfLinesToBulkText, pdfTextItemsToLines, spreadsheetToBulkLines } from './ModalGastoCreditoMasivo';
+import ModalGastoCreditoMasivo, { bcpCycleFromPdf, compareBulkExpenses, debitPaymentBody, parseBulkRows, pdfLinesToBulkText, pdfTextItemsToLines, spreadsheetToBulkLines } from './ModalGastoCreditoMasivo';
+
+test.each([
+  ['American Express', 'bcp_amex', 'BCP Amex'],
+  ['VISA', 'bcp_visa', 'BCP Visa'],
+])('el PDF BCP %s usa el año del ciclo y elige la tarjeta para comparar el período', async (title, cardType, cardLabel) => {
+  const originalFetch = global.fetch;
+  pdfjsLib.getDocument.mockReturnValue({ promise: Promise.resolve({
+    numPages: 1,
+    getPage: async () => ({ getTextContent: async () => ({
+      items: [
+        `Estado de Cuenta Tarjeta ${title}`,
+        'Ciclo de Facturación',
+        '30/10/26 22/11/26',
+        'Fecha límite de pago',
+        '21/12/26',
+        '30Oct 29Oct PRIMERA COMPRA CONSUMO 45.00',
+        '31Oct 30Oct SEGUNDA COMPRA CONSUMO 45.00',
+        '06Nov 05Nov TERCERA COMPRA CONSUMO 62.00',
+        'MONTO TOTAL FACTURADO 1,015.33 888.12',
+        'Información vigente en 2027',
+      ].map((str, index) => ({ str, transform: [1, 0, 0, 1, 45, 560 - index * 10] })),
+    }) }),
+  }) });
+  const creditExpense = { metodoPago: 'credito', tarjeta: cardType, moneda: 'PEN', monto: 45, concepto: 'gusto' };
+  const saved = [
+    { ...creditExpense, id: 1, fecha: '2026-10-30', notas: 'Compra conciliada' },
+    { ...creditExpense, id: 2, fecha: '2026-11-03', monto: 75, notas: 'Gasto sin movimiento en el PDF' },
+    { ...creditExpense, id: 3, fecha: '2026-11-16', notas: 'Gasto muy posterior al período' },
+    { ...creditExpense, id: 4, fecha: '2026-10-29', tarjeta: 'io', notas: 'Gasto de otra tarjeta' },
+    { ...creditExpense, id: 5, fecha: '2026-11-06', monto: 75, notas: 'Gasto posterior sin coincidencia' },
+    { ...creditExpense, id: 6, fecha: '2026-11-06', monto: 62, notas: 'Compra registrada al día siguiente' },
+  ];
+  global.fetch = jest.fn(async (url) => ({
+    ok: true,
+    json: async () => String(url).includes('/cards') ? [{ tipo: 'io', label: 'iO' }, { tipo: cardType, label: cardLabel }] : saved,
+  }));
+  try {
+    const { container } = render(<ModalGastoCreditoMasivo userId={1} onClose={jest.fn()} onSaved={jest.fn()} />);
+    await screen.findByRole('option', { name: cardLabel });
+    expect(screen.getByLabelText('Tarjeta para todas las líneas')).toHaveValue('io');
+    fireEvent.change(screen.getByPlaceholderText('Solo si el PDF está protegido'), { target: { value: 'clave-de-prueba' } });
+    const pdfFile = new File(['pdf'], 'estado.pdf', { type: 'application/pdf' });
+    Object.defineProperty(pdfFile, 'arrayBuffer', { value: async () => new ArrayBuffer(1) });
+    fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [pdfFile] } });
+    expect(await screen.findByText('Movimientos en el sistema (3)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Tarjeta para todas las líneas')).toHaveValue(cardType);
+    expect(pdfjsLib.getDocument).toHaveBeenCalledWith(expect.objectContaining({ password: 'clave-de-prueba' }));
+    expect(screen.getByText('Ciclo de facturación del PDF · 2026-10-30 al 2026-11-22')).toBeInTheDocument();
+    expect(screen.getByText('Vence el 2026-12-21')).toBeInTheDocument();
+    expect(screen.getByText(/Fechas de los movimientos: 2026-10-29 al 2026-11-05 · Coinciden por fecha y monto: 2\/3/)).toBeInTheDocument();
+    expect(screen.getByText('Compra conciliada').closest('tr')).toHaveTextContent('SEGUNDA COMPRA');
+    expect(screen.getByText('Compra registrada al día siguiente').closest('tr')).toHaveTextContent('TERCERA COMPRA');
+    const systemOnlyRow = screen.getByText('Gasto sin movimiento en el PDF').closest('tr');
+    expect(systemOnlyRow.cells[0]).toBeEmptyDOMElement();
+    expect(systemOnlyRow).toHaveTextContent('2026-11-03');
+    expect(screen.queryByText('Gasto muy posterior al período')).not.toBeInTheDocument();
+    expect(screen.queryByText('Gasto posterior sin coincidencia')).not.toBeInTheDocument();
+    expect(screen.queryByText('Gasto de otra tarjeta')).not.toBeInTheDocument();
+  } finally {
+    global.fetch = originalFetch;
+    pdfjsLib.getDocument.mockReset();
+    localStorage.removeItem('credit-statement-password:1');
+  }
+});
+
+test('reutiliza el PDF de débito entre vistas, lo reemplaza al subir otro y lo limpia al cerrar', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = jest.fn(async (url) => ({
+    ok: true,
+    json: async () => String(url).includes('/cards') ? [{ tipo: 'bcp_amex' }] : [],
+  }));
+  const makeDocument = (rows) => ({
+    promise: Promise.resolve({
+      numPages: 1,
+      getPage: async () => ({ getTextContent: async () => ({
+        items: ['2026', ...rows].map((str, index) => ({ str, transform: [1, 0, 0, 1, 45, 560 - index * 10] })),
+      }) }),
+    }),
+  });
+  pdfjsLib.getDocument
+    .mockReturnValueOnce(makeDocument([
+      '02NOV 02NOV TIENDA ORIGINAL 85.00 [CARGO]',
+      '03NOV 03NOV PAGO TARJETA 200.00 [CARGO]',
+      '04NOV 04NOV DEPOSITO ORIGINAL 40.00 [ABONO]',
+    ]))
+    .mockReturnValueOnce(makeDocument(['02DIC 02DIC TIENDA NUEVA 50.00 [CARGO]']));
+  function Importer() {
+    const [open, setOpen] = React.useState(true);
+    return open
+      ? <ModalGastoCreditoMasivo mode="debito" userId={1} onClose={() => setOpen(false)} />
+      : <button onClick={() => setOpen(true)}>Abrir importador</button>;
+  }
+  try {
+    const { container } = render(<Importer />);
+    const upload = (name) => {
+      const file = new File(['pdf'], name, { type: 'application/pdf' });
+      Object.defineProperty(file, 'arrayBuffer', { value: async () => new ArrayBuffer(1) });
+      fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [file] } });
+    };
+    const select = (name) => fireEvent.click(screen.getByRole('button', { name }));
+
+    upload('noviembre.pdf');
+    select('Abonos');
+    expect(await screen.findByText('Archivo: noviembre.pdf')).toBeInTheDocument();
+    expect(screen.getByLabelText('Líneas de abonos').value).toContain('DEPOSITO ORIGINAL');
+    select('Gastos (cargos)');
+    expect(screen.getByLabelText('Líneas de gastos').value).toContain('TIENDA ORIGINAL');
+    select('Pagos (cargos)');
+    expect(screen.getByLabelText('Líneas de pagos').value).toContain('PAGO TARJETA');
+    select('Abonos');
+    expect(screen.getByLabelText('Líneas de abonos').value).toContain('DEPOSITO ORIGINAL');
+    expect(pdfjsLib.getDocument).toHaveBeenCalledTimes(1);
+
+    upload('diciembre.pdf');
+    expect(await screen.findByText('Archivo: diciembre.pdf')).toBeInTheDocument();
+    expect(screen.getByText('El PDF no contiene abonos para esta vista.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Líneas de abonos')).toHaveValue('');
+    select('Gastos (cargos)');
+    expect(screen.getByLabelText('Líneas de gastos').value).toContain('TIENDA NUEVA');
+    expect(screen.getByLabelText('Líneas de gastos').value).not.toContain('TIENDA ORIGINAL');
+    expect(pdfjsLib.getDocument).toHaveBeenCalledTimes(2);
+
+    select('Cerrar');
+    select('Abrir importador');
+    expect(screen.queryByText(/Archivo: .+\.pdf/)).not.toBeInTheDocument();
+    expect(await screen.findByLabelText('Líneas de pagos')).toHaveValue('');
+  } finally {
+    global.fetch = originalFetch;
+    pdfjsLib.getDocument.mockReset();
+  }
+});
+
+test('guarda el número de cuotas elegido en cada deuda de una importación de crédito', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = jest.fn(async (url) => ({
+    ok: true, json: async () => String(url).includes('/cards') ? [{ tipo: 'bcp_amex', label: 'BCP Amex' }] : [],
+  }));
+  localStorage.setItem('token', 'test-token');
+  createExpenseWithDuplicateCheck.mockResolvedValue({ id: 1 });
+  try {
+    render(<ModalGastoCreditoMasivo userId={1} />);
+    fireEvent.change(screen.getByLabelText('Líneas de gastos'), { target: { value: [
+      'deuda_cuotas | PEN | 1200 | 04/11/2026 | Equipo A',
+      'gusto | USD | 720 | 05/11/2026 | Equipo B',
+      'gusto | PEN | 30 | 06/11/2026 | Compra',
+    ].join('\n') } });
+    await screen.findByRole('option', { name: 'BCP Amex' });
+    const first = await screen.findByRole('combobox', { name: 'Número de cuotas, línea 1' });
+    expect(Array.from(first.options, ({ value }) => value)).toEqual(['', '2', '3', '4', '5', '6', '9', '12', '24', '36', '72']);
+    fireEvent.change(screen.getByLabelText('Tipo de gasto 2'), { target: { value: 'deuda_cuotas' } });
+    const second = screen.getByLabelText('Número de cuotas, línea 2');
+    fireEvent.change(second, { target: { value: '72' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar masivo' }));
+    expect(screen.getByText('Línea 1: selecciona el número de cuotas.')).toBeInTheDocument();
+    expect(createExpenseWithDuplicateCheck).not.toHaveBeenCalled();
+    fireEvent.change(first, { target: { value: '9' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar masivo' }));
+    await waitFor(() => expect(createExpenseWithDuplicateCheck).toHaveBeenCalledTimes(3));
+    const bodies = createExpenseWithDuplicateCheck.mock.calls.map(([body]) => body);
+    expect(bodies).toEqual(expect.arrayContaining([
+      expect.objectContaining({ notas: 'Equipo A', concepto: 'deuda_cuotas', cuotasMeses: 9, monto: 1200 }),
+      expect.objectContaining({ notas: 'Equipo B', concepto: 'deuda_cuotas', cuotasMeses: 72, monto: 720 }),
+    ]));
+    expect(bodies.find(({ notas }) => notas === 'Compra')).not.toHaveProperty('cuotasMeses');
+  } finally {
+    global.fetch = originalFetch;
+    localStorage.removeItem('token');
+    createExpenseWithDuplicateCheck.mockReset();
+  }
+});
+
+test('el ciclo de enero conserva las compras de diciembre en el año anterior', () => {
+  const text = pdfLinesToBulkText([
+    'Ciclo de Facturación 23/12/26 al 22/01/27',
+    '02Ene 31Dic COMPRA DE FIN DE AÑO CONSUMO 12.00',
+    '04Ene 03Ene COMPRA DE ENERO CONSUMO 40.00',
+  ]);
+  expect(parseBulkRows(text).rows.map(({ body }) => body.fecha)).toEqual(['2026-12-31', '2027-01-03']);
+});
+
+test.each(['American Express', 'VISA'])('extrae las fechas y los cargos individuales del resumen BCP %s', (title) => {
+  const lines = [
+    `Estado de Cuenta Tarjeta ${title}`,
+    'Ciclo de Facturación',
+    '23/10/26 22/11/26',
+    'Fecha límite de pago',
+    '21/12/26',
+    'INTERESES   38.23',
+    'GASTO MENSUAL POR SEGURO DE   DESGRAVAMEN   20.00',
+    'MONTO TOTAL FACTURADO   1,015.33   888.12',
+  ];
+  expect(bcpCycleFromPdf(lines)).toEqual({ from: '2026-10-23', to: '2026-11-22', due: '2026-12-21' });
+  expect(parseBulkRows(pdfLinesToBulkText(lines)).rows.map(({ body }) => body)).toMatchObject([
+    { concepto: 'intereses', monto: 38.23, moneda: 'PEN', fecha: '2026-11-22' },
+    { concepto: 'desgravamen', monto: 20, moneda: 'PEN', fecha: '2026-11-22' },
+  ]);
+});
+
+test('concilia una devolución por su código y conserva la revisión si cambia la lista del panel', async () => {
+  const originalFetch = global.fetch;
+  const refund = {
+    id: 13, fecha: '2026-11-05', moneda: 'USD', monto: 606.99, concepto: 'ingreso',
+    metodoPago: 'credito', tarjeta: 'bcp_amex', notas: '__REFUND__:2:13', saleSku: 'MS-451', productoVinculadoId: 23,
+  };
+  global.fetch = jest.fn(async (url) => ({
+    ok: true,
+    json: async () => String(url).includes('/cards') ? [{ tipo: 'bcp_amex' }] : [refund],
+  }));
+  try {
+    const { rerender } = render(<ModalGastoCreditoMasivo userId={1} existingRows={[]} />);
+    fireEvent.change(screen.getByLabelText('Líneas de gastos'), { target: {
+      value: 'gusto | USD | 606.99 | 05/11/2026 | Compra\ncashback | USD | 606.99 | 05/11/2026 | Devolución',
+    } });
+    const refundRow = (await screen.findByText('MS-451')).closest('tr');
+    expect(refundRow).toHaveTextContent('Devolución');
+    expect(refundRow).toHaveTextContent('$ -606.99');
+    expect(refundRow).toHaveTextContent('Reembolso');
+    expect(refundRow.cells[1]).toHaveTextContent('$ -606.99');
+    expect(refundRow.cells[1]).toHaveTextContent('Reembolso');
+    expect(screen.queryByText('__REFUND__:2:13')).not.toBeInTheDocument();
+    const check = refundRow.querySelector('input[type="checkbox"]');
+    expect(check).toBeChecked();
+    fireEvent.click(check);
+    expect(check).not.toBeChecked();
+    const comparison = screen.getByRole('columnheader', { name: 'Movimientos en el sistema (1)' }).closest('table').parentElement;
+    comparison.scrollTop = 120;
+
+    rerender(<ModalGastoCreditoMasivo userId={1} existingRows={[{ ...refund }]} />);
+
+    expect(screen.getByText('MS-451').closest('tr')).toBe(refundRow);
+    expect(check).not.toBeChecked();
+    expect(comparison).toBeInTheDocument();
+    expect(comparison.scrollTop).toBe(120);
+    expect(global.fetch.mock.calls.filter(([url]) => String(url).endsWith('/gastos'))).toHaveLength(1);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('distingue compras, reembolsos y pagos del XLSX de crédito por su signo', () => {
+  const matrix = [
+    ['Fecha', 'Descripcion', 'Moneda', 'Monto'],
+    ['2026-11-02', 'PAYPAL TIENDA', '$', 60],
+    ['2026-11-03', 'PAYPAL TIENDA', '$', -93.24],
+    ['2026-11-05', 'PAYPAL TIENDA', '$', 606.99],
+    ['2026-11-06', 'PAGO TARJ WEB APP', '$', 700],
+  ];
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(matrix), 'data');
+  const data = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+  const parsed = parseBulkRows(spreadsheetToBulkLines(data, 'estado.xlsx').join('\n'));
+  expect(parsed.errors).toEqual([]);
+  expect(parsed.rows.map(({ body }) => [body.concepto, body.moneda, body.monto])).toEqual([
+    ['cashback', 'USD', 60],
+    ['gusto', 'USD', 93.24],
+    ['cashback', 'USD', 606.99],
+  ]);
+});
+
+test('distingue una devolución y un pago en la columna Abonos del estado de crédito', () => {
+  const csv = [
+    'Fecha,Descripcion,Moneda,Cargo,Abono',
+    '02/11/2026,TIENDA,PEN,85,',
+    '03/11/2026,TIENDA,PEN,,30',
+    '04/11/2026,PAGO TARJETA,PEN,,200',
+  ].join('\n');
+  expect(spreadsheetToBulkLines(Buffer.from(csv), 'estado.csv')).toEqual([
+    'gusto | PEN | 85 | 02/11/2026 | TIENDA',
+    'cashback | PEN | 30 | 03/11/2026 | TIENDA',
+  ]);
+});
+
+test.each([
+  ['BCP', ['02NOV 02NOV TIENDA 85.00 [USD]', '03NOV 03NOV TIENDA 30.00- [USD]', '04NOV 04NOV PAGO TARJETA 200.00- [USD]']],
+  ['iO', ['Consumos directos', '02-NOV TIENDA 85.00 [USD]', 'Abonos', '03-NOV TIENDA 30.00 [USD]', '04-NOV PAGO TARJETA 200.00 [USD]']],
+  ['Falabella', ['02/11/2026 02/11/2026 TIENDA 85.00 [USD]', '03/11/2026 03/11/2026 TIENDA (30.00) [USD]', '04/11/2026 04/11/2026 PAGO TARJETA -200.00 [USD]']],
+  ['columnas', ['02/11/2026 TIENDA 85.00 [USD] [CARGO]', '03/11/2026 TIENDA 30.00 [USD] [ABONO]', '04/11/2026 PAGO TARJETA 200.00 [USD] [ABONO]']],
+])('el PDF %s identifica el reembolso del comercio sin importar el pago a la tarjeta', (_, lines) => {
+  const parsed = parseBulkRows(pdfLinesToBulkText(['2026', ...lines]));
+  expect(parsed.errors).toEqual([]);
+  expect(parsed.rows.map(({ body }) => [body.concepto, body.moneda, body.monto])).toEqual([
+    ['gusto', 'USD', 85],
+    ['cashback', 'USD', 30],
+  ]);
+});
 
 test('omite CUOTA DEL MES al importar gastos de crédito desde PDF, CSV y XLSX', () => {
   const pdf = pdfLinesToBulkText([
@@ -189,6 +474,30 @@ test('limita los pagos del sistema al período del archivo con un día de margen
   expect(compareBulkExpenses(matchingFile, [payment], 'bcp', 'debito_abonos').pairs[0].target.id).toBe(81);
 });
 
+test('Abonos reserva las coincidencias exactas y muestra cada registro junto a su único par', () => {
+  const imported = parseBulkRows([
+    'ingreso | PEN | 100 | 05/11/2026 | YAPE A',
+    'ingreso | PEN | 100 | 06/11/2026 | YAPE B',
+    'ingreso | PEN | 100 | 06/11/2026 | YAPE C',
+    'ingreso | PEN | 150 | 07/11/2026 | DEPOSITO',
+  ].join('\n'), 'debito_abonos').rows;
+  const income = { monto: 100, concepto: 'ingreso', moneda: 'PEN', metodoPago: 'debito', tarjeta: 'bcp' };
+  const saved = [
+    { ...income, id: 1, fecha: '2026-11-06' },
+    { ...income, id: 2, fecha: '2026-11-06' },
+    { ...income, id: 3, fecha: '2026-11-08', monto: 150 },
+    { ...income, id: 4, fecha: '2026-11-05', concepto: 'pago_tarjeta', tarjetaPago: 'io' },
+    { ...income, id: 5, fecha: '2026-11-05', tarjeta: 'bbva' },
+    { ...income, id: 6, fecha: '2026-11-06', monto: 2000 },
+  ];
+  const comparison = compareBulkExpenses(imported, saved, 'bcp', 'debito_abonos');
+  expect(comparison.displayRows.map(({ imported: source, saved: target }) => [source.notas, target?.id ?? null])).toEqual([
+    ['YAPE A', null], ['YAPE B', 1], ['YAPE C', 2], ['DEPOSITO', 3],
+  ]);
+  expect(comparison.candidates.map(({ id }) => id)).toEqual([1, 2, 3]);
+  expect(comparison.missing.map(({ notas }) => notas)).toEqual(['YAPE A']);
+});
+
 test('omite transferencias internas Interbank y BBVA de los abonos y cargos importados', () => {
   const lines = [
     'ingreso | PEN | 500 | 30/09/2026 | TRANSF.BCO.INTERBA * 123',
@@ -205,6 +514,25 @@ test('compara solo cobros recibidos de ventas por tarjeta y x500', () => {
   expect(compareBulkExpenses(imported, [{ ...saleIncome, saleReceivedAmount: 0, salePaymentHistory: [] }], 'bcp', 'debito_abonos').matched).toBe(0);
 });
 
+test('concilia los depósitos de ventas en efectivo por el banco de cada cobro vigente', () => {
+  const imported = parseBulkRows([
+    'ingreso | PEN | 200 | 04/09/2026 | DEPOSITO',
+    'ingreso | PEN | 300 | 04/09/2026 | DEPOSITO',
+    'ingreso | PEN | 400 | 04/09/2026 | DEPOSITO',
+  ].join('\n'), 'debito_abonos').rows;
+  const saleIncome = {
+    id: 9, fecha: '2026-09-01', moneda: 'PEN', monto: 1000, concepto: 'ingreso', metodoPago: 'debito',
+    tarjeta: 'efectivo', salePaymentType: 'cash', salePaymentHistory: [
+      { amount: 200, paidAt: '2026-09-04', bank: 'bcp' },
+      { amount: 300, paidAt: '2026-09-04', bank: 'bbva' },
+      { amount: 400, paidAt: '2026-09-04', bank: 'bcp', cancelledAt: '2026-09-05' },
+    ],
+  };
+  const comparison = compareBulkExpenses(imported, [saleIncome], 'bcp', 'debito_abonos');
+  expect(comparison.candidates).toEqual([expect.objectContaining({ monto: 200, tarjeta: 'bcp' })]);
+  expect(comparison.missing.map(({ monto }) => monto)).toEqual([300, 400]);
+});
+
 test('permite marcar una transferencia genérica del abono como pago antes de comparar', async () => {
   const originalFetch = global.fetch;
   const saved = { id: 22, fecha: '2026-08-04', moneda: 'PEN', monto: 500, concepto: 'pago_tarjeta', metodoPago: 'debito', tarjeta: 'bbva', tarjetaPago: 'bcp_amex' };
@@ -215,9 +543,10 @@ test('permite marcar una transferencia genérica del abono como pago antes de co
     await waitFor(() => expect(screen.queryByText('Cargando abonos existentes para comparar...')).not.toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('Líneas de abonos'), { target: { value: 'ingreso | PEN | 500 | 04/08/2026 | TRAN.CTAS.TERC.BM' } });
     expect(screen.getByText(/Coinciden por fecha y monto: 0\/1/)).toBeInTheDocument();
-    expect(screen.getByText(/Pago a tarjeta BCP_AMEX · Banco BBVA/)).toBeInTheDocument();
+    expect(screen.queryByText(/Pago a tarjeta BCP_AMEX · Banco BBVA/)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Tipo de abono línea 1'), { target: { value: 'pago_tarjeta' } });
     expect(screen.getByText(/Coinciden por fecha y monto: 1\/1/)).toBeInTheDocument();
+    expect(screen.getByText(/Pago a tarjeta BCP_AMEX · Banco BBVA/)).toBeInTheDocument();
   } finally {
     global.fetch = originalFetch;
   }
@@ -250,7 +579,8 @@ test('guarda un pago nuevo de Abonos como pago a tarjeta en PEN', async () => {
 test('la vista Abonos compara ingresos del banco y guarda solo los nuevos', async () => {
   const originalFetch = global.fetch;
   const saved = { id: 12, fecha: '2026-08-01', moneda: 'PEN', monto: 25, concepto: 'ingreso', metodoPago: 'debito', tarjeta: 'bcp', notas: 'ABON PLIN' };
-  global.fetch = jest.fn(async (url) => ({ ok: true, json: async () => String(url).includes('/cards') ? [] : [saved] }));
+  const unrelated = { ...saved, id: 14, concepto: 'pago_tarjeta', monto: 4100, fecha: '2026-08-03', tarjetaPago: 'io' };
+  global.fetch = jest.fn(async (url) => ({ ok: true, json: async () => String(url).includes('/cards') ? [] : [unrelated, saved] }));
   localStorage.setItem('token', 'test-token');
   createExpenseWithDuplicateCheck.mockResolvedValue({ id: 13 });
   try {
@@ -262,6 +592,8 @@ test('la vista Abonos compara ingresos del banco y guarda solo los nuevos', asyn
     await waitFor(() => expect(screen.queryByText('Cargando abonos existentes para comparar...')).not.toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('Líneas de abonos'), { target: { value: 'ingreso | PEN | 25 | 01/08/2026 | ABON PLIN\ningreso | PEN | 4100 | 03/08/2026 | DEPOSITO EFECTIVO' } });
     expect(screen.getByText(/Coinciden por fecha y monto: 1\/2/)).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Coincidencias en el sistema (1)' })).toBeInTheDocument();
+    expect(screen.queryByText('Pago a tarjeta IO · Banco BCP')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Guardar masivo' }));
     await waitFor(() => expect(createExpenseWithDuplicateCheck).toHaveBeenCalledTimes(1));
     expect(createExpenseWithDuplicateCheck).toHaveBeenCalledWith(expect.objectContaining({
@@ -378,6 +710,58 @@ test('cargos IO se cotejan con pagos a tarjeta y otros gastos guardados del per�
   const comparison = compareBulkExpenses(parsed.rows, saved, 'bcp', 'debito_gastos');
   expect(comparison.candidates.map((row) => row.id)).toEqual([81, 82, 83]);
   expect(comparison.pairs.map((pair) => pair.target?.id)).toEqual([81, 82]);
+});
+
+test('importa un gasto de débito con el concepto del catálogo y ofrece Gusto una sola vez', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = jest.fn(async () => ({ ok: true, json: async () => [] }));
+  localStorage.setItem('token', 'test-token');
+  createExpenseWithDuplicateCheck.mockResolvedValue({ id: 101 });
+  try {
+    const { getByRole } = render(<ModalGastoCreditoMasivo mode="debito" initialDebitView="gastos" userId={1}
+      expenseConcepts={[
+        { value: 'gustos', label: 'gusto', appliesDebit: true },
+        { value: 'mantenimiento', label: 'Mantenimiento', appliesDebit: true },
+        { value: 'solo_credito', label: 'Solo crédito', appliesDebit: false },
+      ]} />);
+    fireEvent.change(screen.getByLabelText('Líneas de gastos'), { target: { value: 'Mantenimiento | PEN | 45 | 23/08/2026 | Compra' } });
+    const select = await screen.findByRole('combobox', { name: 'Tipo de gasto 1' });
+    expect(select).toHaveValue('mantenimiento');
+    expect(Array.from(select.options).filter((option) => /^gustos?$/i.test(option.text))).toHaveLength(1);
+    expect(Array.from(select.options).map((option) => option.value)).toEqual(expect.arrayContaining(['comida', 'gusto', 'itf', 'pago_tarjeta', 'mantenimiento']));
+    expect(select.querySelector('option[value="solo_credito"]')).toBeNull();
+    fireEvent.click(getByRole('button', { name: 'Guardar masivo' }));
+    await waitFor(() => expect(createExpenseWithDuplicateCheck).toHaveBeenCalledWith(expect.objectContaining({ concepto: 'mantenimiento', metodoPago: 'debito' }), expect.any(Object)));
+  } finally {
+    global.fetch = originalFetch;
+    localStorage.removeItem('token');
+  }
+});
+
+test('pide el nombre al cambiar un cargo de débito a Préstamo y lo guarda junto al movimiento', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = jest.fn(async () => ({ ok: true, json: async () => [] }));
+  localStorage.setItem('token', 'test-token');
+  createExpenseWithDuplicateCheck.mockResolvedValue({ id: 70 });
+  try {
+    render(<ModalGastoCreditoMasivo mode="debito" initialDebitView="gastos" userId={1}
+      expenseConcepts={[{ value: 'prestamos', label: 'prestamos', appliesDebit: true }]} />);
+    fireEvent.change(screen.getByLabelText('Líneas de gastos'), { target: { value: 'gusto | PEN | 100 | 07/12/2026 | Transferencia' } });
+    const select = await screen.findByRole('combobox', { name: 'Tipo de gasto 1' });
+    expect(Array.from(select.options).filter((option) => /pr[eé]stamos?/i.test(option.label))).toHaveLength(1);
+    fireEvent.change(select, { target: { value: 'prestamo_cliente' } });
+    const name = await screen.findByRole('textbox', { name: 'A quién le prestaste, línea 1' });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar masivo' }));
+    expect(screen.getByText('Línea 1: indica a quién le prestaste.')).toBeInTheDocument();
+    fireEvent.change(name, { target: { value: ' Jorge ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar masivo' }));
+    await waitFor(() => expect(createExpenseWithDuplicateCheck).toHaveBeenCalledWith(expect.objectContaining({
+      concepto: 'prestamo_cliente', prestamoPersona: 'Jorge', metodoPago: 'debito', monto: 100,
+    }), expect.any(Object)));
+  } finally {
+    global.fetch = originalFetch;
+    localStorage.removeItem('token');
+  }
 });
 
 test('el botón junto a la contraseña permite comparar y guardar gastos de débito', async () => {

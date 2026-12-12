@@ -53,3 +53,50 @@ test('reconoce el marcador Interbank al reimportar una operación guardada', () 
   fireEvent.click(screen.getByRole('button', { name: 'Analizar lote' }));
   expect(screen.getByText(/Ya existe: al importar/)).toBeInTheDocument();
 });
+
+const bbvaGmailReceipt = `## BBVA - Constancia Pago de Tarjetas propias
+
+Has realizado con éxito la operación:
+
+**Pagar tarjetas propias**
+
+| Comisión        | S/ 0.00  |
+| --------------- | -------- |
+| Importe cargado | S/ 60.96 |
+| Importe abonado | S/ 60.96 |
+
+Número de operación
+
+**000000555**
+
+Fecha y hora de la operación
+
+**17 noviembre, 2026 00:50**
+
+Número de tarjeta
+
+***• 1234***`;
+
+test('importa una constancia BBVA de Gmail como débito BCP y pago BBVA sin cruzar referencias', async () => {
+  render(<ModalImportarOperacionBancaria userId={7} cards={[{ tipo: 'bbva' }]}
+    rows={[{ id: 1, tarjetaPago: 'bcp_visa', notas: '__BANK_IMPORT__:BCP:000000555' }]} />);
+  fireEvent.change(screen.getByPlaceholderText(/Pega aquí/), { target: { value: bbvaGmailReceipt } });
+  fireEvent.click(screen.getByRole('button', { name: 'Analizar lote' }));
+  expect(screen.getByText('BCP', { exact: true })).toBeInTheDocument();
+  expect(screen.getByText(/BBVA · 2026-11-17/)).toBeInTheDocument();
+  expect(screen.queryByText(/Ya existe: al importar/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Importar 1 operación' }));
+  await waitFor(() => expect(createExpenseWithDuplicateCheck).toHaveBeenCalledWith({
+    concepto: 'pago_tarjeta', metodoPago: 'debito', moneda: 'PEN', monto: 60.96,
+    fecha: '2026-11-17', tarjeta: 'bcp', tarjetaPago: 'bbva', pagoObjetivo: 'PEN',
+    notas: '__BANK_IMPORT__:BBVA:000000555',
+  }, { userId: 7 }));
+});
+
+test('detecta una constancia BBVA ya importada con el marcador anterior', () => {
+  render(<ModalImportarOperacionBancaria cards={[{ tipo: 'bbva' }]}
+    rows={[{ id: 1, tarjetaPago: 'bbva', notas: '__BANK_IMPORT__:BCP:000000555' }]} />);
+  fireEvent.change(screen.getByPlaceholderText(/Pega aquí/), { target: { value: bbvaGmailReceipt } });
+  fireEvent.click(screen.getByRole('button', { name: 'Analizar lote' }));
+  expect(screen.getByText(/Ya existe: al importar/)).toBeInTheDocument();
+});

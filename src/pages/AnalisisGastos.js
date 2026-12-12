@@ -2,13 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import api from '../api';
 import { getProductos } from '../services/productosStore';
 import LoginGastos from './LoginGastos';
-import { buildExpenseConceptCategoryMap, isCardPaymentExpenseConcept, isIncomeExpenseConcept, isInvestmentExpenseConcept, isLifeExpenseConcept } from '../utils/expenseConcepts';
+import { MANUAL_DEBT, buildExpenseConceptCategoryMap, isCapitalMovementConcept, isCardPaymentExpenseConcept, isIncomeExpenseConcept, isInvestmentExpenseConcept, isLifeExpenseConcept } from '../utils/expenseConcepts';
+import { getExpenseConcepts } from '../services/expenseConceptCatalog';
 import { notifyGastosChanged, subscribeGastosChanges } from '../utils/gastosSync';
 
 const TIPO_CAMBIO = 3.7;
 const SELLERS = ['gonzalo', 'renato'];
 const SPLIT_VENDOR = 'ambos';
 const SPLIT_SHARE = 0.5;
+const INTEREST_LABEL = 'Intereses';
 
 const normalizeConcept = (c) => String(c || '').trim().toLowerCase().replace(/\s+/g, '_');
 const isInvestmentPanelConcept = (concept, categories = {}) => {
@@ -17,6 +19,7 @@ const isInvestmentPanelConcept = (concept, categories = {}) => {
 };
 const displayConcepto = (c, metodoPago = '') => {
   const n = normalizeConcept(c);
+  if (/^inter[eé]s(?:es)?$/.test(n)) return INTEREST_LABEL;
   if (n === 'bolsa') return 'Bolsa';
   if (n === 'inversion') return metodoPago === 'debito' ? 'Bolsa' : 'Inversion';
   return String(c || '').replace(/_/g, ' ');
@@ -113,6 +116,8 @@ export default function AnalisisGastos({ setVista }) {
   const [ventas, setVentas] = useState([]);
   const [productos, setProductos] = useState([]);
   const [bolsaRecords, setBolsaRecords] = useState([]);
+  const [showInvestmentBolsa, setShowInvestmentBolsa] = useState(false);
+  const showBolsa = sessionUser?.role === 'admin' || showInvestmentBolsa;
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [showPie, setShowPie] = useState(false);
@@ -150,15 +155,17 @@ export default function AnalisisGastos({ setVista }) {
         const targetId = targetUser?.id || user?.id;
         const userIdParam = isAdmin && targetId ? `?userId=${encodeURIComponent(String(targetId))}` : '';
         const gastosUrl = isAdmin ? `/gastos/all${userIdParam}` : '/gastos';
-        const [dataGastos, dataVentas, dataProductos, dataConcepts, dataBolsa] = await Promise.all([
+        const [dataGastos, dataVentas, dataProductos, dataConcepts, dataBolsa, preferences] = await Promise.all([
           api.get(gastosUrl), api.get('/ventas'), getProductos(),
-          api.get('/catalog/expense-concepts', { maxAgeMs: 60_000 }).catch(() => []),
+          getExpenseConcepts({ userId: isAdmin && String(targetId) !== String(user?.id) ? targetId : undefined }).catch(() => []),
           api.get(`/gastos/bolsa-registro${userIdParam}`),
+          isAdmin ? null : api.get('/auth/me/expense-analysis').catch(() => null),
         ]);
-        setRows(Array.isArray(dataGastos) ? dataGastos : []);
+        setRows(Array.isArray(dataGastos) ? dataGastos.filter((row) => row.concepto !== MANUAL_DEBT) : []);
         setVentas(Array.isArray(dataVentas) ? dataVentas : []);
         setProductos(Array.isArray(dataProductos) ? dataProductos : []);
         setBolsaRecords(Array.isArray(dataBolsa) ? dataBolsa : []);
+        setShowInvestmentBolsa(preferences?.showInvestmentBolsa === true);
         setConceptCategories(buildExpenseConceptCategoryMap(dataConcepts));
       } catch (e) {
         console.error('[AnalisisGastos] load error', e);
@@ -208,14 +215,14 @@ export default function AnalisisGastos({ setVista }) {
   const gastosSolo = useMemo(
     () => filtered.filter((r) => {
       const c = normalizeConcept(r.concepto);
-      return !isIncomeExpenseConcept(c, conceptCategories) && !isCardPaymentExpenseConcept(c, conceptCategories);
+      return !isCapitalMovementConcept(c) && !isIncomeExpenseConcept(c, conceptCategories) && !isCardPaymentExpenseConcept(c, conceptCategories);
     }),
     [filtered, conceptCategories],
   );
   const gastosTodosMes = useMemo(
     () => filtered.filter((r) => {
       const c = normalizeConcept(r.concepto);
-      return !isIncomeExpenseConcept(c, conceptCategories) && !isCardPaymentExpenseConcept(c, conceptCategories);
+      return !isCapitalMovementConcept(c) && !isIncomeExpenseConcept(c, conceptCategories) && !isCardPaymentExpenseConcept(c, conceptCategories);
     }),
     [filtered, conceptCategories],
   );
@@ -289,6 +296,9 @@ export default function AnalisisGastos({ setVista }) {
       acc[key] = (acc[key] || 0) + toPen(r);
       return acc;
     }, {});
+  const { [INTEREST_LABEL]: interestSubtotal, ...otherLifeConcepts } = byConceptVida;
+  const lifeConceptBreakdown = sumValues(otherLifeConcepts);
+  if (interestSubtotal !== undefined) lifeConceptBreakdown.push([INTEREST_LABEL, interestSubtotal]);
   const investmentMovs = useMemo(
     () => gastosSolo.filter((r) => isInvestmentPanelConcept(r.concepto, conceptCategories)),
     [gastosSolo, conceptCategories],
@@ -380,7 +390,7 @@ export default function AnalisisGastos({ setVista }) {
       const gastoMes = rows.reduce((sum, row) => {
         if (String(row?.fecha || '').slice(0, 7) !== key) return sum;
         const concept = normalizeConcept(row?.concepto);
-        if (isIncomeExpenseConcept(concept, conceptCategories) || isCardPaymentExpenseConcept(concept, conceptCategories)) return sum;
+        if (isCapitalMovementConcept(concept) || isIncomeExpenseConcept(concept, conceptCategories) || isCardPaymentExpenseConcept(concept, conceptCategories)) return sum;
         return sum + toPen(row);
       }, 0);
       const resultadoMes = ingresoBruto - gastoMes;
@@ -460,7 +470,7 @@ export default function AnalisisGastos({ setVista }) {
       rows
         .filter((r) => {
           const c = normalizeConcept(r.concepto);
-          return (r.fecha || '').startsWith(prevMonthKey) && c !== 'ingreso' && c !== 'pago_tarjeta';
+          return (r.fecha || '').startsWith(prevMonthKey) && c !== 'ingreso' && c !== 'pago_tarjeta' && !isCapitalMovementConcept(c);
         })
         .reduce((sum, r) => sum + toPen(r), 0),
     [rows, prevMonthKey],
@@ -469,7 +479,7 @@ export default function AnalisisGastos({ setVista }) {
 
   const bolsaProjection = useMemo(() => {
     const startMonth = '2026-01';
-    if (!/^\d{4}-\d{2}$/.test(month) || month < startMonth) {
+    if (!showBolsa || !/^\d{4}-\d{2}$/.test(month) || month < startMonth) {
       return { enabled: false, calculatedMonthly: 0, monthly: 0, totalToInvest: 0, actualMonth: 0, pendingBefore: 0, pending: 0, credit: 0, requiredAccumulated: 0, investedAccumulated: 0 };
     }
 
@@ -574,7 +584,7 @@ export default function AnalisisGastos({ setVista }) {
       hapiInvestedAccumulated,
       triiInvestedAccumulated,
     };
-  }, [month, rows, ventas, bolsaRecords, selectedPersona]);
+  }, [month, rows, ventas, bolsaRecords, selectedPersona, showBolsa]);
 
   const openBolsaModal = () => {
     if (!bolsaProjection.enabled) return;
@@ -854,6 +864,7 @@ export default function AnalisisGastos({ setVista }) {
               </div>
               <div className="text-xs text-gray-500 mt-1">Mes previo: S/ {prevTotalPen.toFixed(2)}</div>
             </div>
+            {showBolsa && <>
             <div className="bg-white rounded-xl border border-indigo-200 shadow-sm p-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -912,6 +923,7 @@ export default function AnalisisGastos({ setVista }) {
                 <div className="mt-1 text-xs text-gray-500">Disponible desde enero de 2026.</div>
               )}
             </div>
+            </>}
           </div>
           <div className="bg-white rounded-xl border shadow-sm p-4">
             <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
@@ -1075,10 +1087,10 @@ export default function AnalisisGastos({ setVista }) {
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border shadow-sm p-4">
+              <section aria-labelledby="gastos-vida-heading" className="bg-white rounded-xl border shadow-sm p-4">
                 <div className="flex items-center justify-between mb-3">
                   <div>
-                    <h3 className="font-semibold text-gray-800">Gastos de vida</h3>
+                    <h3 id="gastos-vida-heading" className="font-semibold text-gray-800">Gastos de vida</h3>
                     <span className="text-xs text-gray-500">Incluye debito y credito (sin inversion, bolsa ni envios)</span>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -1097,12 +1109,12 @@ export default function AnalisisGastos({ setVista }) {
                     </button>
                   </div>
                 </div>
-                {sumValues(byConceptVida).length === 0 ? (
+                {lifeConceptBreakdown.length === 0 ? (
                   <div className="text-sm text-gray-500">Sin datos en el mes.</div>
                 ) : (
                   <ul className="space-y-2 text-sm">
-                    {sumValues(byConceptVida).map(([k, v]) => (
-                      <li key={`vida-${k}`}>
+                    {lifeConceptBreakdown.map(([k, v]) => (
+                      <li key={`vida-${k}`} className={k === INTEREST_LABEL ? 'border-t border-gray-200 pt-2' : undefined}>
                         <button
                           type="button"
                           onClick={() => setVidaConceptDetail(k)}
@@ -1116,9 +1128,9 @@ export default function AnalisisGastos({ setVista }) {
                   </ul>
                 )}
                 <div className="mt-3 text-xs text-gray-500">
-                  Movs: {gastosVidaMovs.length} \u00b7 Total S/ {gastosVidaPen.toFixed(2)}
+                  Movs: {gastosVidaMovs.length} · Total S/ {gastosVidaPen.toFixed(2)}
                 </div>
-              </div>
+              </section>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1195,7 +1207,7 @@ export default function AnalisisGastos({ setVista }) {
         )}
       </div>
     </div>
-    {showBolsaModal && (
+    {showBolsa && showBolsaModal && (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
         <form onSubmit={saveBolsaInvestment} className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
           <div className="flex items-start justify-between gap-4">

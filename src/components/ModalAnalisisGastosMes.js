@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { isLoanReturnConcept } from '../utils/expenseConcepts';
 
 // Modal sencillo: totales de credito y saldo debito por mes
 export default function ModalAnalisisGastosMes({ rows = [], onClose, onFullAnalysis }) {
@@ -37,7 +38,8 @@ export default function ModalAnalisisGastosMes({ rows = [], onClose, onFullAnaly
     for (const r of filtered) {
       if (r.metodoPago !== 'debito') continue;
       const monto = Number(r.monto) || 0;
-      const esIngreso = String(r.concepto || '').toLowerCase() === 'ingreso';
+      const concepto = String(r.concepto || '').toLowerCase();
+      const esIngreso = concepto === 'ingreso' || isLoanReturnConcept(concepto);
       const sign = esIngreso ? 1 : -1;
       if (r.moneda === 'USD') usd += sign * monto; else pen += sign * monto;
     }
