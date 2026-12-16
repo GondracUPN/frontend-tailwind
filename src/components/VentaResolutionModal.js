@@ -52,10 +52,10 @@ export default function VentaResolutionModal({ ventaId, onClose, onSaved }) {
         <label className="block">Motivo<textarea className="block w-full border p-2" required minLength="3" {...field('motivo')} /></label>
       </>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" disabled={busy} onClick={onClose}>Cerrar</button>
-        {data?.venta.estadoComercial === 'reservada' && <button type="button" disabled={busy} onClick={() => save(true)}>Corregir error sin cobros</button>}
-        <button type="submit" disabled={busy || !data || data.restantes < 1} className="rounded bg-indigo-700 px-3 py-2 text-white">{busy ? 'Guardando…' : 'Registrar devolución'}</button>
+      <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">
+        <button type="button" disabled={busy} onClick={onClose} className="rounded border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 disabled:opacity-60">Cerrar</button>
+        {data?.venta.estadoComercial === 'reservada' && <button type="button" disabled={busy} onClick={() => save(true)} className="rounded border border-red-300 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-60">Corregir error sin cobros</button>}
+        <button type="submit" disabled={busy || !data || data.restantes < 1} className="rounded border border-indigo-700 bg-indigo-700 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:opacity-60">{busy ? 'Guardando…' : 'Registrar devolución'}</button>
       </div>
     </form>
   </div>;

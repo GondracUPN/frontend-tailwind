@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import api, { API_URL } from '../api';
 import CloseX from './CloseX';
 import { createExpenseWithDuplicateCheck, ExpenseDuplicateCancelledError } from '../utils/createExpense';
-import { isCapitalMovementConcept, isCreditRefundExpense, isLoanReturnConcept, isLoanToClientConcept, LOAN_TO_CLIENT, normalizeDebitConcept, visibleExpenseDetail } from '../utils/expenseConcepts';
+import { INSTALLMENT_COUNTS, isCapitalMovementConcept, isCreditRefundExpense, isLoanReturnConcept, isLoanToClientConcept, LOAN_TO_CLIENT, normalizeDebitConcept, visibleExpenseDetail } from '../utils/expenseConcepts';
 import * as XLSX from 'xlsx';
 import * as pdfjsLib from 'pdfjs-dist/webpack';
 
@@ -743,8 +743,6 @@ const CONCEPT_LABELS = {
   itf: 'ITF', retiro_agente: 'Retiro agente', bolsa: 'Bolsa', pago_tarjeta: 'Pago a tarjeta',
   [LOAN_TO_CLIENT]: 'Préstamo',
 };
-
-const INSTALLMENT_COUNTS = [2, 3, 4, 5, 6, 9, 12, 24, 36, 72];
 
 function InstallmentSelect({ line, value, onChange }) {
   return (

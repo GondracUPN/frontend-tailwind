@@ -92,7 +92,8 @@ const getSplitNetProfit = (venta, seller) => {
     : sellerSlug === 'renato'
       ? Number(venta?.tipoCambioRenato ?? baseRate) || baseRate
       : baseRate;
-  return (Number(venta?.precioVenta ?? 0) || 0) / 2 - (valorUsd / 2) * sellerRate - envio / 2;
+  const purchaseRate = venta?.producto?.valor?.monedaCompra === 'PEN' ? 1 : sellerRate;
+  return (Number(venta?.precioVenta ?? 0) || 0) / 2 - (valorUsd / 2) * purchaseRate - envio / 2;
 };
 const getNetProfitForSeller = (venta, seller) => {
   const share = shareForSeller(venta, seller);

@@ -1,10 +1,39 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import api from '../api';
 import Servicios from './Servicios';
 import AnalisisGastos from './AnalisisGastos';
 
 jest.mock('../api', () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn(), patch: jest.fn(), del: jest.fn() } }));
 jest.mock('../services/productosStore', () => ({ getProductos: jest.fn().mockResolvedValue([]) }));
+
+test('Servicios muestra la Compra Lima y habilita su envío cuando se completa Inventario', async () => {
+  localStorage.setItem('token', 'sesion-prueba');
+  localStorage.setItem('user', JSON.stringify({ id: 1, username: 'Admin', role: 'admin' }));
+  const product = { id: 536, tipo: 'macbook', estado: 'usado', origen: 'compra_lima' };
+  let ready = false;
+  api.get.mockImplementation(async (path) => path === '/productos/catalog-pending'
+    ? [ready ? product : { ...product, catalogoFaltantes: ['confirmar almacén', 'terminar las fotos'] }]
+    : []);
+  const setVista = jest.fn();
+
+  try {
+    render(<Servicios setVista={setVista} />);
+    expect(await screen.findByText('Falta confirmar almacén y terminar las fotos')).toBeInTheDocument();
+    expect(screen.getByText('Compra Lima')).toBeInTheDocument();
+    const send = () => screen.getByRole('button', { name: 'Enviar listos al catálogo' });
+    expect(send()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Ir a Inventario' }));
+    expect(setVista).toHaveBeenCalledWith('inventario');
+
+    ready = true;
+    const inventory = within(screen.getByRole('region', { name: 'Inventario · Listos' }));
+    fireEvent.click(inventory.getByRole('button', { name: 'Refrescar' }));
+    await waitFor(() => expect(send()).toBeEnabled());
+    expect(screen.getByText('Disponible')).toBeInTheDocument();
+  } finally {
+    localStorage.clear();
+  }
+});
 
 test('una cuenta cliente carga sus conceptos de débito y crédito sin acceder a los catálogos de administración', async () => {
   localStorage.setItem('token', 'sesion-prueba');
@@ -21,6 +50,7 @@ test('una cuenta cliente carga sus conceptos de débito y crédito sin acceder a
     expect(await screen.findByText('Taxi · Débito')).toBeInTheDocument();
     expect(api.get.mock.calls).toEqual([
       ['/catalog/expense-concepts', { maxAgeMs: 60_000 }],
+      ['/gastos/deudas/eliminadas'],
       ['/auth/me/expense-analysis'],
     ]);
     expect(screen.queryByText('Nuevo modelo / opcion de producto')).not.toBeInTheDocument();

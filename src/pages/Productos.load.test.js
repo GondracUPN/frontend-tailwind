@@ -1,4 +1,4 @@
-import { render, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import api from '../api';
 import Productos from './Productos';
 import { invalidate } from '../services/productosStore';
@@ -43,4 +43,17 @@ test('la carga inicial pide productos, ventas, adelantos y resumen en paralelo',
   expect(report.resumen - report.productos).toBeLessThan(DELAY_MS / 2);
   expect(started.filter((r) => r.url === '/ventas/ultimas')).toHaveLength(1);
   expect(started.filter((r) => r.url === '/productos/resumen')).toHaveLength(1);
+});
+
+test('muestra Compra Lima en Casillero y el precio del producto en soles', async () => {
+  api.get.mockImplementation(async (url) => url === '/productos' ? [
+    { id: 44, tipo: 'iphone', origen: 'compra_lima', tracking: [{ estado: 'recogido' }], detalle: {},
+      valor: { monedaCompra: 'PEN', valorProducto: 250, valorSoles: 250, costoTotal: 250, costoEnvio: 0 } },
+  ] : []);
+  render(<Productos />);
+  const casillero = await screen.findByText('Casillero: Compra Lima');
+  const row = within(casillero.closest('tr'));
+  expect(row.getByTitle('Precio del producto en soles')).toHaveTextContent(/S\/\s*250/);
+  expect(row.queryByTitle('Precio del producto en dólares')).not.toBeInTheDocument();
+  expect(row.queryByTitle('Abrir tracking')).not.toBeInTheDocument();
 });

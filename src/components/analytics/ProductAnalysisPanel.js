@@ -132,7 +132,8 @@ function OfferCalculator({ analysis, tc }) {
   );
 }
 
-function ModelCard({ analysis, estadoFilter, tc, onOpenCurves }) {
+function ModelCard({ analysis, estadoFilter, tc, onOpenCurves, inicialAbierto }) {
+  const [abierto, setAbierto] = useState(inicialAbierto);
   const [showDetail, setShowDetail] = useState(false);
   const conditions = analysis.conditions.filter((c) => {
     if (estadoFilter === 'nuevo') return c.key === 'nuevo';
@@ -156,12 +157,15 @@ function ModelCard({ analysis, estadoFilter, tc, onOpenCurves }) {
             </span>
           </div>
         </div>
-        <div className="flex gap-2">
-          <button type="button" className="rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 hover:bg-slate-50" onClick={() => setShowDetail((v) => !v)}>
+        <div className="flex flex-wrap gap-2">
+          {abierto && <button type="button" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50" onClick={() => setShowDetail((v) => !v)}>
             {showDetail ? 'Ocultar compras y ventas' : 'Ver compras y ventas'}
-          </button>
-          <button type="button" className="rounded border border-indigo-200 bg-white px-2 py-1 text-xs text-indigo-700 hover:bg-indigo-50" onClick={() => onOpenCurves?.(analysis)}>
+          </button>}
+          <button type="button" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50" onClick={() => onOpenCurves?.(analysis)}>
             Ver curvas
+          </button>
+          <button type="button" aria-expanded={abierto} className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-800" onClick={() => setAbierto((v) => !v)}>
+            {abierto ? 'Cerrar' : 'Ver precios'}
           </button>
         </div>
       </div>
@@ -170,7 +174,7 @@ function ModelCard({ analysis, estadoFilter, tc, onOpenCurves }) {
           <strong>{best.label}:</strong> se vende en ~{fmtPEN(best.sale)}. Paga como máximo {fmtPEN(best.maxCostSoles)} si te lo ofrecen en soles, o {fmtUSD(best.maxUsd)} en eBay.
         </div>
       )}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {abierto && <><div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {conditions.map((cond) => <ConditionCard key={cond.key} cond={cond} />)}
       </div>
       <OfferCalculator analysis={{ ...analysis, conditions }} tc={tc} />
@@ -213,7 +217,7 @@ function ModelCard({ analysis, estadoFilter, tc, onOpenCurves }) {
             </tbody>
           </table>
         </div>
-      )}
+      )}</>}
     </div>
   );
 }
@@ -222,18 +226,19 @@ function ModelCard({ analysis, estadoFilter, tc, onOpenCurves }) {
  * @param {{ groups: object[], allGroups: object[], estadoFilter?: string, tc: number, tcLabel?: string, onOpenCurves?: (model: object) => void, now?: number }} props
  */
 export default function ProductAnalysisPanel({ groups, allGroups, estadoFilter = '', tc, tcLabel, onOpenCurves, now }) {
+  const [visibles, setVisibles] = useState(15);
   const factorsFor = useMemo(
     () => buildConditionFactors(mergeGroupsByModel(allGroups || groups || []), now),
     [allGroups, groups, now],
   );
   const analyses = useMemo(
-    () => mergeGroupsByModel(groups || []).map((model) => analyzeModel(model, { now, tc, factorsFor })),
+    () => mergeGroupsByModel(groups || []).map((model) => analyzeModel(model, { now, tc, factorsFor })).sort((a, b) => b.nSales - a.nSales),
     [groups, tc, factorsFor, now],
   );
   return (
     <div className="space-y-4">
-      <details className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-        <summary className="cursor-pointer font-semibold text-slate-700">Cómo leer este análisis</summary>
+      <details className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+        <summary className="cursor-pointer font-semibold text-slate-700">Cómo se calculan estos precios</summary>
         <ul className="mt-2 list-disc space-y-1 pl-5">
           <li><strong>Se vende en</strong>: precio típico de venta (mediana; lo vendido en los últimos 90 días pesa el doble y se ignoran precios atípicos).</li>
           <li>Cada modelo se separa en <strong>nuevo, usado con caja, usado solo accesorios y usado simple</strong>. Si una condición tiene menos de 3 ventas, se completa con lo que valen las otras condiciones del mismo modelo, según la diferencia de precio medida en todo el historial.</li>
@@ -247,9 +252,11 @@ export default function ProductAnalysisPanel({ groups, allGroups, estadoFilter =
           No hay productos para esta combinación de filtros. Prueba limpiando uno de ellos.
         </div>
       )}
-      {analyses.map((analysis) => (
-        <ModelCard key={analysis.key} analysis={analysis} estadoFilter={estadoFilter} tc={tc} onOpenCurves={onOpenCurves} />
+      {analyses.length > 1 && <p className="text-sm text-slate-600">{analyses.length} modelos, primero los más vendidos. Toca «Ver precios» para abrir uno.</p>}
+      {analyses.slice(0, visibles).map((analysis, index) => (
+        <ModelCard key={analysis.key} inicialAbierto={index === 0} analysis={analysis} estadoFilter={estadoFilter} tc={tc} onOpenCurves={onOpenCurves} />
       ))}
+      {analyses.length > visibles && <button type="button" className="w-full rounded-lg border border-slate-300 bg-white py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50" onClick={() => setVisibles((n) => n + 15)}>Ver más modelos ({analyses.length - visibles} restantes)</button>}
     </div>
   );
 }

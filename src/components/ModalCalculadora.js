@@ -122,7 +122,7 @@ export default function ModalCalculadora({ producto, onClose, embedded = false }
   const simpleAccessory = isSimpleAccessory(selectedLot);
   const purchaseInSoles = isFusedAccessory
     ? accessoryLots.every((lot) => String(lot.valor?.monedaCompra || 'USD').toUpperCase() === 'PEN')
-    : simpleAccessory && String(selectedValue.monedaCompra || 'USD').toUpperCase() === 'PEN';
+    : String(selectedValue.monedaCompra || 'USD').toUpperCase() === 'PEN';
   const selectedShipping = Number(selectedValue.costoEnvioProrrateado ?? selectedValue.costoEnvio ?? 0);
   const selectedStoredCost = Number(selectedValue.costoTotalProrrateado ?? selectedValue.costoTotal ?? 0);
   const selectedTotalCost = selectedStoredCost > 0
@@ -165,9 +165,9 @@ export default function ModalCalculadora({ producto, onClose, embedded = false }
       }, 0);
       return total / Math.max(1, Number(cantidad));
     }
-    if (isFinite(tc) && tc > 0) return valorUSD * tc + envioSoles;
+    if (!purchaseInSoles && isFinite(tc) && tc > 0) return valorUSD * tc + envioSoles;
     return costoTotalBase;
-  }, [tipoCambio, valorUSD, envioSoles, costoTotalBase, isAccessory, quotation.quote, accessoryLots, firstLotId, cantidad]);
+  }, [tipoCambio, valorUSD, envioSoles, costoTotalBase, isAccessory, purchaseInSoles, quotation.quote, accessoryLots, firstLotId, cantidad]);
 
   // Sugerencias basadas en el costo recalculado con el TC ingresado.
   const { pvMin, pvMed } = useMemo(() => {

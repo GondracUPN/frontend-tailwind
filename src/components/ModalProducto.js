@@ -17,6 +17,7 @@ import FormProductoAirpods from './formParts/FormProductoAirpods';
 import { catalogImportDetalle, fetchAppleCatalog } from '../services/appleCatalog';
 import { enqueueOperation } from '../services/backgroundOps';
 import { openDetachedModal } from '../services/detachedModals';
+import { localDateInputValue } from '../utils/dates';
 
 const normalizeText = (val) =>
   String(val || '')
@@ -339,6 +340,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
       peso: '', fechaCompra: '',
     },
   });
+  const compraLima = isEdit ? producto?.origen === 'compra_lima' : Boolean(form.compraLima);
 
   const getLastTrackingEstado = (p) => {
     const trk = Array.isArray(p?.tracking) ? [...p.tracking] : [];
@@ -407,13 +409,13 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
   }, [isEdit]);
 
   useEffect(() => {
-    if (form.tipo === 'otro' && ebayTitle) {
+    if (!compraLima && form.tipo === 'otro' && ebayTitle) {
       setForm((f) => ({
         ...f,
         detalle: { ...f.detalle, descripcionOtro: ebayTitle },
       }));
     }
-  }, [form.tipo, ebayTitle]);
+  }, [compraLima, form.tipo, ebayTitle]);
 
   useEffect(() => {
     if (form.tipo === 'accesorios' && loteActivo) setLoteActivo(false);
@@ -425,7 +427,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
 
   useEffect(() => {
     const owner = loteActivo ? loteExpenseOwner : productSellerOwner(form.vendedor);
-    if (isEdit || !owner) {
+    if (isEdit || compraLima || !owner) {
       setSellerCards([]);
       setSellerExpenseUserId(null);
       setPaymentCard('');
@@ -475,7 +477,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
       }
     })();
     return () => { alive = false; };
-  }, [form.vendedor, isEdit, loteActivo, loteExpenseOwner]);
+  }, [form.vendedor, isEdit, compraLima, loteActivo, loteExpenseOwner]);
 
   useEffect(() => {
     if (!producto?.envioGrupoId) {
@@ -656,7 +658,9 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
       detalle: { ...f.detalle, ...detalleSrc },
       valor: {
         ...f.valor,
-        valorProducto: p?.valor?.valorProducto ?? f.valor.valorProducto,
+        valorProducto: Boolean(f.compraLima) === (p?.valor?.monedaCompra === 'PEN')
+          ? p?.valor?.valorProducto ?? f.valor.valorProducto
+          : f.valor.valorProducto,
         // Preserve current valorDec/peso/fechaCompra and casillero as requested.
       },
     }));
@@ -727,6 +731,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
       const catalog = await fetchAppleCatalog();
 
       setForm((f) => {
+        if (f.compraLima) return f;
         const nextDetalle = { ...f.detalle };
         // No arrastrar la configuración de una búsqueda anterior.
         for (const field of ['tamano', 'ram', 'almacenamiento', 'conexion']) nextDetalle[field] = '';
@@ -781,8 +786,13 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
     if (saving) return;
+    const productAmount = Number(form.valor.valorProducto);
+    if (compraLima && (form.valor.valorProducto === '' || !Number.isFinite(productAmount) || productAmount < 0)) {
+      alert('Ingresa el precio de la compra en soles.');
+      return;
+    }
     if (form.tipo === 'accesorios') {
-      if (!isEdit && (!Number.isFinite(Number(purchaseRate)) || Number(purchaseRate) <= 0)) { alert('Ingresa un tipo de cambio de compra válido.'); return; }
+      if (!isEdit && !compraLima && (!Number.isFinite(Number(purchaseRate)) || Number(purchaseRate) <= 0)) { alert('Ingresa un tipo de cambio de compra válido.'); return; }
       const cantidad = Number(form.cantidad);
       if (!Number.isInteger(cantidad) || cantidad < 1) {
         alert('Indica cuántas unidades estás comprando (mínimo 1).');
@@ -794,8 +804,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
       }
     }
     const expenseOwner = loteActivo ? loteExpenseOwner : productSellerOwner(form.vendedor);
-    const productAmountUsd = Number(form.valor?.valorProducto);
-    const shouldCreateExpense = !isEdit && Boolean(expenseOwner) && productAmountUsd > 0;
+    const shouldCreateExpense = !isEdit && !compraLima && Boolean(expenseOwner) && productAmount > 0;
     if (shouldCreateExpense && sellerCardsLoading) {
       alert('Espera a que terminen de cargar las tarjetas del vendedor.');
       return;
@@ -831,10 +840,13 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
     const vendedorPayload = pedidoNombre
       ? pedidoSeller(pedidoNombre)
       : (form.vendedor === OTHER_PEDIDO_SELLER ? null : form.vendedor?.trim() || null);
-    const payload = { ...base, vendedor: vendedorPayload, detalle: cleanDetalle, valor: { ...form.valor, ...(!isEdit && form.tipo === 'accesorios' ? { tipoCambioCompra: Number(purchaseRate) } : {}) } };
-    const primaryLink = Array.isArray(vincularConList) ? vincularConList[0] : null;
+    const valor = compraLima
+      ? { valorProducto: productAmount, ...(!isEdit ? { monedaCompra: 'PEN', valorDec: 0, peso: 0, fechaCompra: localDateInputValue() } : {}) }
+      : { ...form.valor, ...(!isEdit && form.tipo === 'accesorios' ? { tipoCambioCompra: Number(purchaseRate) } : {}) };
+    const payload = { ...base, vendedor: vendedorPayload, detalle: cleanDetalle, valor, ...(compraLima && !isEdit ? { compraLima: true } : {}) };
+    const primaryLink = !compraLima && Array.isArray(vincularConList) ? vincularConList[0] : null;
     if (primaryLink) payload.vincularCon = Number(primaryLink);
-    if (desvincularEnvio) payload.desvincularEnvio = true;
+    if (!compraLima && desvincularEnvio) payload.desvincularEnvio = true;
 
     let requestPayload = payload;
     if (isBatch) {
@@ -874,20 +886,20 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
         producto: payload,
         cantidad,
         distribucion: rows,
-        casillero: form.casillero || undefined,
-        vincularTodos: vincularTodoLote,
+        casillero: !compraLima ? form.casillero || undefined : undefined,
+        vincularTodos: !compraLima && vincularTodoLote,
       };
     }
 
     // La operación sigue en la cola global: el modal se cierra sin esperar al servidor.
     // `state` sobrevive a los reintentos para continuar desde el paso que falló.
-    const extras = Array.isArray(vincularConList) ? vincularConList.slice(1) : [];
-    const casillero = form.casillero;
+    const extras = !compraLima && Array.isArray(vincularConList) ? vincularConList.slice(1) : [];
+    const casillero = !compraLima && form.casillero;
     const expenseBody = shouldCreateExpense ? {
       concepto: 'inversion',
       metodoPago: 'credito',
       moneda: 'USD',
-      monto: productAmountUsd,
+      monto: productAmount,
       fecha: form.valor.fechaCompra,
       tarjeta: paymentCard,
     } : null;
@@ -1020,6 +1032,13 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
 
         <form onSubmit={handleSubmit}>
           <fieldset disabled={saving} className={saving ? 'opacity-60 pointer-events-none' : ''}>
+            {!isEdit && <label className="mb-4 flex items-center gap-2 font-medium">
+              <input type="checkbox" checked={compraLima} onChange={(event) => {
+                const checked = event.target.checked;
+                setForm((current) => ({ ...current, compraLima: checked, valor: { ...current.valor, valorProducto: '' } }));
+              }} />
+              Compra Lima
+            </label>}
             {!isEdit && form.tipo !== 'accesorios' && (
               <div className="border border-indigo-200 rounded-lg p-4 mb-6 bg-indigo-50/50">
                 <label className="flex items-center gap-3 cursor-pointer">
@@ -1051,7 +1070,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
                       />
                     </div>
 
-                    <label className="flex items-start gap-3 border border-indigo-200 rounded-lg bg-white p-3 cursor-pointer">
+                    {!compraLima && <label className="flex items-start gap-3 border border-indigo-200 rounded-lg bg-white p-3 cursor-pointer">
                       <input
                         type="checkbox"
                         className="h-4 w-4 mt-0.5 accent-indigo-600"
@@ -1066,9 +1085,9 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
                           Todos compartirán el mismo DEC, peso, tracking y costo de envío prorrateado.
                         </span>
                       </span>
-                    </label>
+                    </label>}
 
-                    <div className="grid gap-3 rounded-lg border border-indigo-200 bg-white p-3 sm:grid-cols-2">
+                    {!compraLima && <div className="grid gap-3 rounded-lg border border-indigo-200 bg-white p-3 sm:grid-cols-2">
                       <div>
                         <label className="block text-sm font-medium mb-1">Quién pagó el lote</label>
                         <select className="w-full border p-2 rounded bg-white" value={loteExpenseOwner} onChange={(e) => setLoteExpenseOwner(e.target.value)}>
@@ -1092,7 +1111,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
                         {sellerCardsError && <div className="mt-1 text-xs text-red-700">{sellerCardsError}</div>}
                         {!sellerCardsError && <div className="mt-1 text-xs text-indigo-700">Se registrará un solo gasto por el total de ${Number(form.valor?.valorProducto || 0).toFixed(2)}.</div>}
                       </div>
-                    </div>
+                    </div>}
 
                     <div>
                       <div className="flex items-center justify-between gap-3 mb-2">
@@ -1192,7 +1211,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
             )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="space-y-4">
-                {!isEdit && (
+                {!isEdit && !compraLima && (
                   <div className="border rounded-lg p-4 bg-gray-50/70">
                     <div className="text-sm font-semibold mb-2">Agregar Producto Ebay</div>
                     <label className="block text-sm font-medium mb-2">URL de eBay</label>
@@ -1392,7 +1411,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
 
                 <IncludedAccessories type={form.tipo} model={form.detalle?.modelo} state={form.estado} value={form.accesorios} onChange={(accesorios) => setForm((current) => ({ ...current, accesorios }))} />
 
-                <div>
+                {!compraLima && <div>
                   <label className="block font-medium">Casillero</label>
                   <select
                     className="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
@@ -1409,16 +1428,20 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
                     <option value="Kenny">Kenny</option>
                     <option value="Sebastian">Sebastian</option>
                   </select>
-                </div>
+                </div>}
               </div>
 
               <div className="space-y-4">
-                {form.tipo === 'accesorios' && <>
+                {compraLima && <label className="block font-medium">{loteActivo || form.tipo === 'accesorios' ? 'Precio total del lote (S/)' : 'Precio del producto (S/)'}
+                  <input type="number" min="0" step="0.01" required className="w-full rounded border p-2" value={form.valor.valorProducto}
+                    onChange={(event) => onChange('valor', 'valorProducto', event.target.value)} />
+                </label>}
+                {!compraLima && form.tipo === 'accesorios' && <>
                   <label className="block font-medium">Costo por unidad<input aria-label="Costo por unidad" type="number" min="0" step="0.01" className="w-full rounded border p-2" value={form.valor.valorProducto === '' ? '' : Number(form.valor.valorProducto) / Math.max(1, Number(form.cantidad))} onChange={(event) => onChange('valor', 'valorProducto', Number((Number(event.target.value) * Math.max(1, Number(form.cantidad))).toFixed(2)))} /></label>
                   <label className="block font-medium">Costo total del lote<input aria-label="Costo total del lote" readOnly className="w-full rounded border bg-slate-50 p-2" value={Number(form.valor.valorProducto || 0).toFixed(2)} /></label>
                   {!isEdit && <label className="block font-medium">Tipo de cambio de compra<input aria-label="Tipo de cambio de compra" type="number" min="0.0001" step="0.0001" className="w-full rounded border p-2" value={purchaseRate} onChange={(event) => setPurchaseRate(event.target.value)} /><span className="text-xs">Costo de compra en soles: S/ {(Number(form.valor.valorProducto || 0) * Number(purchaseRate || 0)).toFixed(2)}</span></label>}
                 </>}
-                {['valorProducto', 'valorDec', 'peso', 'fechaCompra'].filter((field) => form.tipo !== 'accesorios' || field !== 'valorProducto').map(field => (
+                {!compraLima && ['valorProducto', 'valorDec', 'peso', 'fechaCompra'].filter((field) => form.tipo !== 'accesorios' || field !== 'valorProducto').map(field => (
                   <div key={field}>
                     <label className="block font-medium mb-1">
                       {{
@@ -1453,7 +1476,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
                   </div>
                 ))}
 
-                <div className="border rounded-lg p-3 space-y-3 bg-gray-50/60">
+                {!compraLima && <div className="border rounded-lg p-3 space-y-3 bg-gray-50/60">
                   <div className="flex items-center justify-between">
                     <div className="flex flex-col gap-1">
                       <span className="font-medium text-gray-900">Vincular envio</span>
@@ -1597,7 +1620,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
                       </div>
                     </div>
                   )}
-                </div>
+                </div>}
 
                 {!loteActivo && <div>
                   <label className="block font-medium mb-1">Vendedor</label>
@@ -1624,7 +1647,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
                       />
                     </>
                   )}
-                  {!isEdit && productSellerOwner(form.vendedor) && (
+                  {!isEdit && !compraLima && productSellerOwner(form.vendedor) && (
                     <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50/60 p-3">
                       <label className="block text-sm font-medium mb-1">
                         Tarjeta para pagar el producto

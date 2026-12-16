@@ -7,6 +7,7 @@ import {
 import {
   AvisoSesion, btnCls, btnPrimaryCls, Campo, Cifra, ErrorBox, Estado, fecha, hoy, inputCls, money, Seccion, Vacio,
 } from './ui';
+import { BarraParte, COLORES } from '../analytics/guia';
 import PagosVenta from './PagosVenta';
 import PanelVentaCuotas from '../ventas/PanelVentaCuotas';
 import VentaRapidaModal from './VentaRapidaModal';
@@ -14,13 +15,23 @@ import CostosPendientes from './CostosPendientes';
 
 const TABS = [
   ['resumen', 'Resumen'],
-  ['rentabilidad', 'Rentabilidad'],
+  ['rentabilidad', 'Ganancia por venta'],
   ['cobros', 'Cobros'],
-  ['flujo', 'Flujo de caja'],
-  ['capital', 'Capital inmovilizado'],
+  ['flujo', 'Entradas y salidas'],
+  ['capital', 'Dinero detenido'],
   ['conciliacion', 'Conciliación'],
   ['cuentas', 'Cuentas'],
 ];
+const TABS_SENCILLO = ['resumen', 'cobros', 'flujo', 'capital'];
+const GUIA_TAB = {
+  resumen: 'Lo esencial: cuánto ganaste con tus ventas, cuánto de eso ya cobraste y cómo se movió tu dinero.',
+  rentabilidad: 'Qué ventas y categorías dejaron más, y cuánto queda después de comisiones y gastos.',
+  cobros: 'Quién ya te pagó, quién te debe y hace cuántos días.',
+  flujo: 'El dinero que de verdad entró y salió de tus cuentas, sin importar cuándo fue la venta.',
+  capital: 'El dinero que ya pusiste y todavía no regresa: productos sin vender, envíos en camino y cobros pendientes.',
+  conciliacion: 'Para ordenar ventas y gastos antiguos: confirma qué se cobró y qué tipo de gasto fue cada uno.',
+  cuentas: 'Tus cuentas, transferencias entre ellas y saldos iniciales.',
+};
 const CATEGORIAS = [['', 'Todas'], ['macbook', 'MacBook'], ['iphone', 'iPhone'], ['ipad', 'iPad'], ['watch', 'Apple Watch'], ['airpods', 'AirPods'], ['imac', 'iMac'], ['macmini', 'Mac mini'], ['accesorios', 'Accesorios'], ['otro', 'Otros']];
 const CATEGORIA_LABEL = Object.fromEntries(CATEGORIAS.filter(([v]) => v));
 const FLUJO_LABEL = {
@@ -44,7 +55,7 @@ function Tabla({ columnas, filas, onRow, vacio = 'Sin registros.', maxH = 'max-h
   if (!filas?.length) return <Vacio>{vacio}</Vacio>;
   return (
     <div className={`${maxH} overflow-auto rounded-lg border border-slate-200`}>
-      <table className="w-full min-w-[640px] text-left text-sm">
+      <table className={`w-full text-left text-sm ${columnas.length > 3 ? 'min-w-[640px]' : ''}`}>
         <thead className="sticky top-0 z-[1] bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
           <tr>{columnas.map(([k, l, num]) => <th key={k} className={`px-3 py-2 font-medium ${num ? 'text-right' : ''}`}>{l}</th>)}</tr>
         </thead>
@@ -88,54 +99,68 @@ function DetalleVentaModal({ ventaId, onClose, onChanged, onOpenReserva }) {
   );
 }
 
-function Resumen({ data, abrirTab }) {
+function Resumen({ data, abrirTab, detalle }) {
   const r = data.resumen;
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Seccion title="Ganancia comercial" subtitle="Ventas reconocidas por fecha de entrega.">
+      <section aria-label="Lectura del período" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        <h3 className="text-base font-semibold text-slate-950">En pocas palabras</h3>
+        <ul className="mt-2 max-w-3xl list-disc space-y-1 pl-5 text-sm text-slate-700">
+          <li>{r.ventas ? <>Entregaste <strong>{r.ventas} {Number(r.ventas) === 1 ? 'venta' : 'ventas'}</strong> por {money(r.ingresosComerciales)} y ganaste <strong>{money(r.gananciaComercial)}</strong>.</> : 'No entregaste ventas en este período.'}</li>
+          <li>A tus cuentas {r.flujoNeto < 0 ? 'salió más dinero del que entró' : 'entró más dinero del que salió'}: <strong>{money(Math.abs(r.flujoNeto))}</strong> de diferencia. {r.flujoNeto < 0 ? 'No significa pérdida: suele pasar cuando compras stock.' : 'No es lo mismo que ganancia.'}</li>
+          <li>{r.porCobrar > 0 ? <>Los clientes te deben <strong>{money(r.porCobrar)}</strong>.</> : 'Ningún cliente te debe dinero, según lo registrado.'}</li>
+        </ul>
+      </section>
+      {!detalle && <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <Cifra label="Ganaste" value={money(r.gananciaComercial)} hint="Con las ventas entregadas." tone={r.gananciaComercial < 0 ? 'bad' : 'good'} extra={r.ventasSinCosto ? `${r.ventasSinCosto} con costo pendiente` : null} />
+        <Cifra label="Entró a tus cuentas" value={money(r.cajaEntradas)} onClick={() => abrirTab('flujo')} />
+        <Cifra label="Salió de tus cuentas" value={money(r.cajaSalidas)} onClick={() => abrirTab('flujo')} />
+        <Cifra label="Te deben" value={money(r.porCobrar)} onClick={() => abrirTab('cobros')} />
+      </div>}
+      {detalle && <><div className="grid gap-4 lg:grid-cols-3">
+        <Seccion title="1. Lo que ganaste" subtitle="Según la fecha en que entregaste cada venta, la hayas cobrado o no.">
           <div className="grid grid-cols-2 gap-2">
             <Cifra label="Ventas" value={r.ventas} />
-            <Cifra label="Ingresos comerciales" value={money(r.ingresosComerciales)} />
-            <Cifra label="Ganancia comercial" value={money(r.gananciaComercial)} tone="good" onClick={() => abrirTab('rentabilidad')}
+            <Cifra label="Total vendido" value={money(r.ingresosComerciales)} />
+            <Cifra label="Ganancia" value={money(r.gananciaComercial)} tone="good" onClick={() => abrirTab('rentabilidad')}
               extra={r.ventasSinCosto ? `${r.ventasSinCosto} con costo pendiente` : null} />
-            <Cifra label="Ganancia final ventas" value={money(data.rentabilidad.totales.gananciaFinalVentas)} hint="Tras comisiones, costos vinculados y devoluciones." />
+            <Cifra label="Ganancia final" value={money(data.rentabilidad.totales.gananciaFinalVentas)} hint="Ya sin comisiones, costos extra ni devoluciones." />
           </div>
         </Seccion>
-        <Seccion title="Margen cobrado" subtitle="Parte de la utilidad respaldada por dinero ya disponible (gerencial).">
+        <Seccion title="2. Ganancia que ya cobraste" subtitle="La parte de tus ganancias, de este u otros meses, que ya entró a tus cuentas en el período.">
           <div className="grid grid-cols-2 gap-2">
-            <Cifra label="Margen liberado en el periodo" value={money(r.margenCobrado)} tone="good" onClick={() => abrirTab('cobros')}
+            <Cifra label="Ganancia cobrada" value={money(r.margenCobrado)} tone="good" onClick={() => abrirTab('cobros')}
               extra={r.margenCobradoNoVerificado ? `+ ${money(r.margenCobradoNoVerificado)} sin verificar` : null} />
             <Cifra label="De ventas de meses anteriores" value={money(data.cobros.cobrosVentasAnteriores.margen)} extra={`${data.cobros.cobrosVentasAnteriores.ventas} ventas`} />
           </div>
         </Seccion>
-        <Seccion title="Flujo de caja" subtitle="Dinero real en cuentas propias disponibles.">
+        <Seccion title="3. El dinero que se movió" subtitle="Entradas y salidas reales de tus cuentas.">
           <div className="grid grid-cols-2 gap-2">
-            <Cifra label="Entradas" value={money(r.cajaEntradas)} onClick={() => abrirTab('flujo')} />
-            <Cifra label="Salidas" value={money(r.cajaSalidas)} onClick={() => abrirTab('flujo')} />
-            <Cifra label="Flujo neto" value={money(r.flujoNeto)} tone={r.flujoNeto < 0 ? 'bad' : 'good'} />
-            <Cifra label="Transferencias internas" value={money(r.transferenciasInternas)} hint="No son ingresos ni gastos." />
+            <Cifra label="Entró" value={money(r.cajaEntradas)} onClick={() => abrirTab('flujo')} />
+            <Cifra label="Salió" value={money(r.cajaSalidas)} onClick={() => abrirTab('flujo')} />
+            <Cifra label="Diferencia" value={money(r.flujoNeto)} tone={r.flujoNeto < 0 ? 'bad' : 'good'} />
+            <Cifra label="Entre tus cuentas" value={money(r.transferenciasInternas)} hint="No son ingresos ni gastos." />
           </div>
         </Seccion>
       </div>
-      <p className="text-xs text-slate-500">Estos tres indicadores miden cosas distintas y no deben sumarse entre sí.</p>
-      <Seccion title="Saldos al cierre del periodo" subtitle="Dinero pendiente de recuperar. Cada importe se cuenta en una sola categoría.">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+      <p className="text-sm text-slate-500">Son tres miradas distintas de tu negocio: no las sumes entre sí.</p>
+      <Seccion title="Dinero pendiente al cierre del período" subtitle="Lo que todavía debe volver a ti y lo que tú debes. Toca un recuadro para ver el detalle.">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           <Cifra label="Por cobrar a clientes" value={money(r.porCobrar)} onClick={() => abrirTab('cobros')} />
           <Cifra label="Retenido por intermediarios" value={money(r.retenidoIntermediarios)} onClick={() => abrirTab('cobros')} />
           <Cifra label="Saldos a favor de clientes" value={money(r.saldosClientesPendientes)} extra="Obligación con clientes al cierre del período" />
           <Cifra label="Reembolsos por recuperar" value={money(r.reembolsosPendientes)} onClick={() => abrirTab('capital')} />
-          <Cifra label="Capital inmovilizado" value={money(r.capitalInmovilizado)} onClick={() => abrirTab('capital')} />
+          <Cifra label="Total detenido" hint="Suma productos sin vender, en camino o en reclamo, más lo retenido y por cobrar." value={money(r.capitalInmovilizado)} onClick={() => abrirTab('capital')} />
           <Cifra label="Ventas por conciliar" value={r.historicosPendientes.ventas} extra={money(r.historicosPendientes.precio)} onClick={() => abrirTab('conciliacion')} />
         </div>
       </Seccion>
-      <Seccion title="Por mes de entrega">
+      <Seccion title="Mes a mes">
         <Tabla filas={data.rentabilidad.porMes} vacio="Sin ventas en el periodo." columnas={[
           ['clave', 'Mes', false, (m) => nombreMes(m.clave)], ['ventas', 'Ventas', false], ['ingresos', 'Ingresos', true],
-          ['ganancia', 'Ganancia comercial', true], ['comisiones', 'Comisiones', true], ['gananciaFinal', 'Ganancia final', true],
+          ['ganancia', 'Ganancia', true], ['comisiones', 'Comisiones', true], ['gananciaFinal', 'Ganancia final', true],
           ['margen', 'Margen', false, (m) => (m.margen == null ? '—' : `${m.margen}%`)],
         ]} />
-      </Seccion>
+      </Seccion></>}
     </div>
   );
 }
@@ -180,15 +205,16 @@ function Rentabilidad({ data, abrirVenta }) {
   );
 }
 
-function Cobros({ data, abrirVenta, abrirReserva }) {
+function Cobros({ data, abrirVenta, abrirReserva, detalle }) {
   const c = data.cobros;
   const grupos = [['pagadas', 'Cobradas', 'pagado'], ['parciales', 'Parciales', 'parcialmente_pagado'], ['pendientes', 'Pendientes', 'pendiente'], ['disputadas', 'En disputa', 'disputado'], ['conciliacionPendiente', 'Por conciliar', 'conciliacion_pendiente']];
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-        {grupos.map(([k, l]) => <Cifra key={k} label={l} value={c[k].cantidad} extra={k === 'pagadas' ? money(c[k].cobrado) : `Saldo ${money(c[k].saldo)}`} />)}
+      <div className={`grid grid-cols-2 gap-2 ${detalle ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
+        {grupos.filter(([k]) => detalle || k !== 'conciliacionPendiente').map(([k, l]) => <Cifra key={k} label={l} value={c[k].cantidad} extra={k === 'pagadas' ? money(c[k].cobrado) : `Saldo ${money(c[k].saldo)}`} />)}
       </div>
-      <div className="grid gap-4 lg:grid-cols-2">
+      {!detalle && c.conciliacionPendiente.cantidad > 0 && <p className="text-sm text-slate-600">No se incluyen {c.conciliacionPendiente.cantidad} ventas antiguas sin cobro confirmado. Para revisarlas, elige Completo y abre Conciliación.</p>}
+      {detalle && <><div className="grid gap-4 lg:grid-cols-2">
         <Seccion title="Antigüedad de saldos por cobrar" subtitle="Días desde la fecha comercial.">
           <div className="grid grid-cols-4 gap-2">
             {Object.entries(c.antiguedad).map(([k, v]) => <Cifra key={k} label={`${k} días`} value={money(v.monto)} extra={`${v.cantidad} ventas`} tone={k === '90+' && v.monto > 0 ? 'bad' : undefined} />)}
@@ -209,79 +235,88 @@ function Cobros({ data, abrirVenta, abrirReserva }) {
           ['pendiente', 'Pendiente', true], ['comisionEstimada', 'Comisión est.', true],
         ]} />
       </Seccion>
-      <Seccion title="Ventas con saldo o liquidación pendiente">
+      </>}
+      <Seccion title="Ventas que falta cobrar">
         <Tabla filas={c.ventasConSaldo} columnas={[...colsVentas.slice(0, 5), ['porLiquidar', 'Por liquidar', true], ['dias', 'Días', false], colsVentas[7]]} onRow={(v) => abrirVenta(v.ventaId)} vacio="Todas las ventas conciliadas están cobradas." />
       </Seccion>
-      <Seccion title="Ventas con margen liberado en el periodo">
+      {detalle && <Seccion title="Ventas con margen liberado en el periodo">
         <Tabla filas={c.ventasConCobroEnPeriodo} columnas={[...colsVentas.slice(0, 4), ['margenPeriodo', 'Margen del periodo', true], colsVentas[7]]} onRow={(v) => abrirVenta(v.ventaId)} vacio="Sin cobros disponibles en el periodo." />
-      </Seccion>
+      </Seccion>}
     </div>
   );
 }
 
-function Flujo({ data }) {
+function Flujo({ data, detalle }) {
   const f = data.flujo;
   const chart = useMemo(() => ({
     labels: f.serie.map((s) => (s.fecha.length === 7 ? nombreMes(s.fecha) : fecha(s.fecha).slice(0, 5))),
     datasets: [
-      { label: 'Entradas', data: f.serie.map((s) => s.entradas), backgroundColor: '#059669' },
-      { label: 'Salidas', data: f.serie.map((s) => -s.salidas), backgroundColor: '#dc2626' },
+      { label: 'Entradas', data: f.serie.map((s) => s.entradas), backgroundColor: COLORES.ventas },
+      { label: 'Salidas', data: f.serie.map((s) => -s.salidas), backgroundColor: COLORES.costo },
     ],
   }), [f.serie]);
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className={`grid grid-cols-2 gap-2 ${detalle ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
         <Cifra label="Entradas" value={money(f.entradas)} />
         <Cifra label="Salidas" value={money(f.salidas)} />
-        <Cifra label="Flujo neto" value={money(f.neto)} tone={f.neto < 0 ? 'bad' : 'good'} />
-        <Cifra label="Transferencias internas" value={money(f.transferenciasInternas)} />
+        <Cifra label="Diferencia" value={money(f.neto)} tone={f.neto < 0 ? 'bad' : 'good'} />
+        {detalle && <><Cifra label="Transferencias internas" value={money(f.transferenciasInternas)} />
         <Cifra label="Pagos de tarjetas" value={money(f.pagosTarjeta)} hint="Reducen deuda; el costo ya se reconoció al comprar." />
         <Cifra label="Compras con tarjeta (deuda)" value={money(f.comprasConTarjeta)} hint="No salen de caja hasta pagar la tarjeta." />
         <Cifra label="Reembolsos recuperados" value={money(f.recuperacionesReembolso)} extra={f.reembolsosATarjeta ? `+ ${money(f.reembolsosATarjeta)} abonados a tarjetas` : null} />
-        <Cifra label="Previsto vs. real (liquidaciones)" value={`${money(f.previstoVsReal.real)} / ${money(f.previstoVsReal.previsto)}`} extra={`Diferencia ${money(f.previstoVsReal.diferencia)}`} />
+        <Cifra label="Previsto vs. real (liquidaciones)" value={`${money(f.previstoVsReal.real)} / ${money(f.previstoVsReal.previsto)}`} extra={`Diferencia ${money(f.previstoVsReal.diferencia)}`} /></>}
       </div>
       {f.serie.length > 1 && (
         <Seccion title="Entradas y salidas">
-          <div className="h-56"><Bar data={chart} options={{ maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: true }, y: { stacked: true } } }} /></div>
+          <div className="h-56"><Bar data={chart} options={{ maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, grid: { color: '#e2e8f0' } } } }} /></div>
         </Seccion>
       )}
       <div className="grid gap-4 lg:grid-cols-2">
-        <Seccion title="Por categoría">
+        <Seccion title="En qué entró y salió">
           <Tabla maxH="" filas={Object.entries(f.porCategoria).map(([k, v]) => ({ clave: k, monto: v }))} vacio="Sin movimientos en el periodo." columnas={[
             ['clave', 'Concepto', false, (x) => FLUJO_LABEL[x.clave] || x.clave], ['monto', 'Importe', true, (x) => <span className={x.monto < 0 ? 'text-red-700' : 'text-emerald-700'}>{money(x.monto)}</span>],
           ]} />
         </Seccion>
-        <Seccion title="Saldos por cuenta" subtitle="Neto de los movimientos registrados (incluye ajustes de saldo inicial).">
+        {detalle && <Seccion title="Saldos por cuenta" subtitle="Neto de los movimientos registrados (incluye ajustes de saldo inicial).">
           <Tabla maxH="" filas={f.saldos} columnas={[
             ['nombre', 'Cuenta', false, (c) => <span>{c.nombre}{!c.disponible && <span className="ml-1 text-xs text-slate-500">(no disponible)</span>}</span>],
             ['saldo', 'Saldo', true],
           ]} />
-        </Seccion>
+        </Seccion>}
       </div>
-      <Seccion title="Proyección de movimientos" subtitle="Liquidaciones esperadas y reembolsos por recuperar.">
+      {detalle && <Seccion title="Proyección de movimientos" subtitle="Liquidaciones esperadas y reembolsos por recuperar.">
         <Tabla filas={f.proyeccion} vacio="No hay movimientos esperados." columnas={[
           ['fecha', 'Fecha estimada', false, (x) => (x.fecha ? fecha(x.fecha) : 'Sin fecha')], ['concepto', 'Concepto', false], ['monto', 'Importe neto', true],
         ]} />
-      </Seccion>
+      </Seccion>}
       {f.cobrosSinVerificarExcluidos > 0 && <p className="text-xs text-violet-800">{money(f.cobrosSinVerificarExcluidos)} de cobros históricos sin verificar no se incluyen. Confírmalos en Conciliación.</p>}
     </div>
   );
 }
 
-function Capital({ data }) {
+function Capital({ data, detalle }) {
   const c = data.capital;
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+      {!detalle && <Cifra label="Total detenido" value={money(c.total)} hint="Dinero tuyo que todavía no regresa." />}
+      {detalle && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
         <Cifra label="Inventario disponible" value={money(c.inventarioDisponible.monto)} extra={`${c.inventarioDisponible.unidades} unidades`} />
         <Cifra label="En tránsito" value={money(c.enTransito.monto)} extra={`${c.enTransito.unidades} unidades`} />
         <Cifra label="En reclamación" value={money(c.enReclamacion)} extra={c.reembolsosPorRecuperar ? `Reclamado ${money(c.reembolsosPorRecuperar)}` : null} />
         <Cifra label="Retenido por intermediarios" value={money(c.retenidoIntermediarios)} />
         <Cifra label="Por cobrar a clientes" value={money(c.porCobrar)} />
         <Cifra label="Total inmovilizado" value={money(c.total)} />
-      </div>
+      </div>}
+      {c.total > 0 && <Seccion title="¿En qué está detenido tu dinero?" subtitle="Cuánto hay en cada lugar.">
+        <div className="max-w-3xl space-y-4">
+          {[['Productos en stock', c.inventarioDisponible.monto], ['Productos en camino', c.enTransito.monto], ['Productos en reclamación', c.enReclamacion], ['Retenido por intermediarios', c.retenidoIntermediarios], ['Por cobrar a clientes', c.porCobrar]]
+            .filter(([, monto]) => Number(monto) > 0)
+            .map(([nombre, monto]) => <BarraParte key={nombre} etiqueta={nombre} valor={money(monto)} parte={(monto / c.total) * 100} color={COLORES.compras} />)}
+        </div>
+      </Seccion>}
       <p className="text-xs text-slate-500">{c.nota}{c.productosSinCosto ? ` ${c.productosSinCosto} productos sin costo registrado no suman.` : ''}</p>
-      <Seccion title="Productos que inmovilizan capital">
+      <Seccion title="Productos sin vender">
         <Tabla filas={c.detalle} columnas={[
           ['nombre', 'Producto', false], ['estado', 'Estado', false, (p) => <Estado value={p.estado === 'en_transito' ? 'en_transito' : 'disponible'} label={p.estado === 'en_transito' ? 'En tránsito' : 'En stock'} />],
           ['unidades', 'Unidades', false], ['costo', 'Costo', true],
@@ -521,7 +556,7 @@ function Cuentas({ data, onChanged }) {
   );
 }
 
-export default function FinanzasPanel() {
+export default function FinanzasPanel({ detalle = true }) {
   const [tab, setTab] = useState(() => { try { return localStorage.getItem('finanzas:tab') || 'resumen'; } catch { return 'resumen'; } });
   const [preset, setPreset] = useState('mes');
   const [rango, setRango] = useState(() => rangoMes(0));
@@ -570,6 +605,8 @@ export default function FinanzasPanel() {
   }, []);
   const setFiltro = (k) => (e) => setFiltros((f) => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
 
+  // Un filtro activo se sigue mostrando en la vista sencilla, para que no cambie las cifras sin que se note.
+  const verFiltros = detalle || Object.values(filtros).some(Boolean);
   if (sinPermiso) return <AvisoSesion />;
 
   return (
@@ -597,7 +634,7 @@ export default function FinanzasPanel() {
               }} />
             </Campo>
           )}
-          <Campo label="Categoría"><select className={inputCls} value={filtros.tipo} onChange={setFiltro('tipo')}>{CATEGORIAS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Campo>
+          {verFiltros && <><Campo label="Categoría"><select className={inputCls} value={filtros.tipo} onChange={setFiltro('tipo')}>{CATEGORIAS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Campo>
           <Campo label="Vendedor"><select className={inputCls} value={filtros.vendedor} onChange={setFiltro('vendedor')}><option value="">Todos</option><option value="gonzalo">Gonzalo</option><option value="renato">Renato</option></select></Campo>
           <Campo label="Cuenta"><select className={inputCls} value={filtros.cuentaId} onChange={setFiltro('cuentaId')}><option value="">Todas</option>{cuentas.filter((c) => c.tipo !== 'tarjeta_credito').map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></Campo>
           <Campo label="Método"><select className={inputCls} value={filtros.metodo} onChange={setFiltro('metodo')}><option value="">Todos</option>{METODOS_PAGO.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Campo>
@@ -607,7 +644,7 @@ export default function FinanzasPanel() {
               <option value="pendiente_liquidacion">Por liquidar</option><option value="disputado">En disputa</option><option value="conciliacion_pendiente">Por conciliar</option>
             </select>
           </Campo>
-          <label className="flex items-center gap-1.5 pb-1.5 text-xs text-slate-600"><input type="checkbox" checked={filtros.incluirNoVerificados} onChange={setFiltro('incluirNoVerificados')} />Incluir históricos sin verificar</label>
+          <label className="flex items-center gap-1.5 pb-1.5 text-xs text-slate-600"><input type="checkbox" checked={filtros.incluirNoVerificados} onChange={setFiltro('incluirNoVerificados')} />Incluir históricos sin verificar</label></>}
           <div className="ml-auto flex gap-2 pb-0.5">
             <button type="button" className={btnCls} onClick={refrescar} disabled={loading}>{loading ? 'Actualizando…' : 'Actualizar'}</button>
             <button type="button" className={btnPrimaryCls} onClick={() => setVentaRapida(true)}>Venta rápida</button>
@@ -617,26 +654,28 @@ export default function FinanzasPanel() {
       </div>
 
       <nav className="-mx-1 flex gap-1 overflow-x-auto px-1" aria-label="Secciones de finanzas">
-        {TABS.map(([k, l]) => (
+        {TABS.filter(([k]) => detalle || k === tab || TABS_SENCILLO.includes(k)).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setTab(k)}
             className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${tab === k ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>{l}</button>
         ))}
       </nav>
 
+      <p className="max-w-3xl text-sm text-slate-600">{GUIA_TAB[tab]}</p>
       {data?.advertencias?.length > 0 && (
-        <ul className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-          {data.advertencias.map((a) => <li key={a}>• {a}</li>)}
-        </ul>
+        <details className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <summary className="cursor-pointer font-medium">{data.advertencias.length === 1 ? 'Hay 1 dato incompleto que puede' : `Hay ${data.advertencias.length} datos incompletos que pueden`} cambiar estas cifras</summary>
+          <ul className="mt-2 list-disc space-y-1 pl-5">{data.advertencias.map((a) => <li key={a}>{a}</li>)}</ul>
+        </details>
       )}
       <ErrorBox error={error} onRetry={refrescar} />
       {!data && loading && <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-16 animate-pulse rounded-xl bg-slate-100" />)}</div>}
       {data && (
         <div className={loading ? 'opacity-60 transition-opacity' : ''}>
-          {tab === 'resumen' && <Resumen data={data} abrirTab={setTab} />}
+          {tab === 'resumen' && <Resumen detalle={detalle} data={data} abrirTab={setTab} />}
           {tab === 'rentabilidad' && <Rentabilidad data={data} abrirVenta={setVentaAbierta} />}
-          {tab === 'cobros' && <Cobros abrirReserva={setReservaAbierta} data={data} abrirVenta={setVentaAbierta} />}
-          {tab === 'flujo' && <Flujo data={data} />}
-          {tab === 'capital' && <Capital data={data} />}
+          {tab === 'cobros' && <Cobros detalle={detalle} abrirReserva={setReservaAbierta} data={data} abrirVenta={setVentaAbierta} />}
+          {tab === 'flujo' && <Flujo detalle={detalle} data={data} />}
+          {tab === 'capital' && <Capital detalle={detalle} data={data} />}
           {tab === 'conciliacion' && <Conciliacion abrirVenta={setVentaAbierta} onChanged={refrescar} />}
           {tab === 'cuentas' && <Cuentas data={data} onChanged={refrescar} />}
         </div>

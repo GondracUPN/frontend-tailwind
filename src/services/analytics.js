@@ -55,6 +55,11 @@ export async function getSunatExchangeRate(params = {}) {
   return cachedGet(path, 6 * 60_000);
 }
 
+export async function getRegimenes(params = {}) {
+  const qs = buildParams(params);
+  return cachedGet(qs ? `/analytics/sunat/regimenes?${qs}` : '/analytics/sunat/regimenes', 90_000);
+}
+
 export async function getProfitSeries(params = {}) {
   const qs = buildParams(params);
   const path = qs ? `/analytics/profit?${qs}` : '/analytics/profit';

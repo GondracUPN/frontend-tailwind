@@ -2,6 +2,7 @@
 export const LOAN_TO_CLIENT = 'prestamo_cliente';
 export const LOAN_RETURN = 'devolucion_prestamo';
 export const MANUAL_DEBT = 'deuda_manual';
+export const INSTALLMENT_COUNTS = [2, 3, 4, 5, 6, 9, 12, 24, 36, 72];
 
 export const EXPENSE_CATEGORY_OPTIONS = [
   { value: 'life', label: 'Gasto de vida' },

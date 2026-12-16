@@ -4,6 +4,7 @@ import './chartSetup';
 import ChartShell from './ChartShell';
 import useProfitData from './useProfitData';
 import { formatCurrency, formatPercent } from './format';
+import { COLORES, periodoLegible } from './guia';
 
 const inferGroupBy = (from, to) => {
   if (!from || !to) return 'month';
@@ -18,7 +19,7 @@ export default function IncomeCostProfitChart({ from, to, filters }) {
 
   const rows = useMemo(() => (Array.isArray(data?.rows) ? data.rows : []), [data]);
   const displayRows = rows;
-  const labels = useMemo(() => displayRows.map((r) => r.period), [displayRows]);
+  const labels = useMemo(() => displayRows.map((r) => periodoLegible(r.period)), [displayRows]);
 
   const chartData = useMemo(
     () => ({
@@ -27,17 +28,17 @@ export default function IncomeCostProfitChart({ from, to, filters }) {
         {
           label: 'Ingresos',
           data: displayRows.map((r) => r.income),
-          backgroundColor: 'rgba(16, 185, 129, 0.6)',
+          backgroundColor: COLORES.ventas,
         },
         {
           label: 'Costos',
           data: displayRows.map((r) => r.cost),
-          backgroundColor: 'rgba(239, 68, 68, 0.6)',
+          backgroundColor: COLORES.costo,
         },
         {
           label: 'Ganancia',
           data: displayRows.map((r) => r.profit),
-          backgroundColor: 'rgba(59, 130, 246, 0.6)',
+          backgroundColor: COLORES.ganancia,
         },
       ],
     }),
@@ -79,7 +80,7 @@ export default function IncomeCostProfitChart({ from, to, filters }) {
 
   return (
     <ChartShell
-      title="Ingresos vs Costos vs Ganancia"
+      title="Ventas, costo y ganancia lado a lado"
       loading={loading}
       error={error}
       empty={!loading && !error && displayRows.length === 0}

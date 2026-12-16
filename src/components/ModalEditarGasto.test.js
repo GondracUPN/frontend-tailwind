@@ -95,6 +95,46 @@ test('al editar crédito de otra cuenta ofrece intereses y los conceptos de esa 
   }
 });
 
+test.each([
+  { concepto: 'deuda_cuotas', cuotasMeses: null },
+  { concepto: 'deuda_cuotas', cuotasMeses: 6 },
+  { concepto: 'compras cuotas', cuotasMeses: 18 },
+  { concepto: 'gusto', cuotasMeses: null },
+])('permite editar las cuotas de $concepto con $cuotasMeses guardadas', async ({ concepto, cuotasMeses }) => {
+  const originalFetch = global.fetch;
+  localStorage.setItem('token', 'test-token');
+  const gasto = { id: 21, concepto, cuotasMeses, metodoPago: 'credito', moneda: 'PEN', monto: 720, fecha: '2026-12-06', tarjeta: 'saga' };
+  global.fetch = jest.fn(async (_url, options = {}) => ({
+    ok: true,
+    json: async () => options.method === 'PATCH' ? { ...gasto, ...JSON.parse(options.body) } : [{ type: 'saga', label: 'Saga' }],
+  }));
+  const onSaved = jest.fn();
+  try {
+    render(<ModalEditarGasto gasto={gasto} onSaved={onSaved} />);
+    await screen.findByRole('option', { name: 'Saga' });
+    if (concepto === 'gusto') {
+      expect(screen.queryByLabelText('Número de cuotas')).not.toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Concepto'), { target: { value: 'deuda_cuotas' } });
+    }
+    const select = screen.getByLabelText('Número de cuotas');
+    expect(select).toHaveValue(cuotasMeses == null ? '' : String(cuotasMeses));
+    const available = Array.from(select.options, ({ value }) => Number(value)).slice(1);
+    expect(available).toEqual(cuotasMeses === 18
+      ? [2, 3, 4, 5, 6, 9, 12, 18, 24, 36, 72] : [2, 3, 4, 5, 6, 9, 12, 24, 36, 72]);
+    if (cuotasMeses == null) {
+      fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+      expect(screen.getByRole('alert')).toHaveTextContent('Selecciona el número de cuotas.');
+      expect(onSaved).not.toHaveBeenCalled();
+    }
+    fireEvent.change(select, { target: { value: '72' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ concepto: 'deuda_cuotas', cuotasMeses: 72, monto: 720 })));
+  } finally {
+    global.fetch = originalFetch;
+    localStorage.removeItem('token');
+  }
+});
+
 test.each(['prestamo_cliente', 'comida'])('edita los datos del préstamo y permite guardar como %s', async (concepto) => {
   const originalFetch = global.fetch;
   localStorage.setItem('token', 'test-token');

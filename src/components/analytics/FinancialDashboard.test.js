@@ -1,6 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import FinancialDashboard from './FinancialDashboard';
+import FinancialDashboard, { autoGroupBy } from './FinancialDashboard';
 import { getFinancialDashboard } from '../../services/analytics';
 
 jest.mock('../../services/analytics', () => ({ getFinancialDashboard: jest.fn(), invalidateAnalyticsCache: jest.fn() }));
@@ -48,4 +48,40 @@ test('con un período, el capital invertido e inmovilizado siguen al período; c
   const total = await screen.findByRole('button', { name: /^Capital invertido(?! en el período)/i });
   fireEvent.click(total);
   expect(screen.getByRole('dialog', { name: 'Todos los productos comprados' })).toHaveTextContent('MacBook Air');
+});
+
+test('un mes se agrupa por día y un año por mes', async () => {
+  expect(autoGroupBy('2026-12-01', '2026-12-31')).toBe('day');
+  expect(autoGroupBy('2026-01-01', '2026-12-31')).toBe('month');
+  expect(autoGroupBy(undefined, undefined)).toBe('month');
+
+  getFinancialDashboard.mockClear();
+  getFinancialDashboard.mockResolvedValue({
+    definitions: {}, summary: {}, comparison: null, evolution: [], categories: [], models: [], states: [], sales: [], purchases: [],
+    inventory: { records: [], aging: [], byStatus: [] }, insights: [], projection: null,
+  });
+  render(<FinancialDashboard view="resumen" from="2026-12-01" to="2026-12-31" />);
+  await waitFor(() => expect(getFinancialDashboard).toHaveBeenCalledWith(expect.objectContaining({ groupBy: 'day' })));
+});
+
+test('desde la pregunta del stock se abre la lista de productos sin vender', async () => {
+  const hoy = new Date();
+  const mes = (atras) => { const d = new Date(hoy.getFullYear(), hoy.getMonth() - atras, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+  const fila = (atras) => ({ period: mes(atras), invested: 100, recovered: 90, unsold: 10, salesIncome: 100, salesCost: 70 });
+  getFinancialDashboard.mockResolvedValue({
+    definitions: {}, summary: { inventoryCapital: 20 }, comparison: null, evolution: [], categories: [], models: [], states: [], sales: [], purchases: [],
+    capitalByMonth: [fila(5), fila(2), fila(1)],
+    inventory: { aging: [], byStatus: [], records: [
+      { id: 7, name: 'MacBook Air M2', purchaseDate: `${mes(1)}-01`, daysSincePurchase: 40, units: 1, capital: 10, status: 'recogido' },
+      { id: 8, name: 'iPad viejo', purchaseDate: `${mes(5)}-01`, daysSincePurchase: 150, units: 1, capital: 10, status: 'comprado_en_camino' },
+    ] }, insights: [], projection: null,
+  });
+  render(<FinancialDashboard view="resumen" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Ver sin vender (1)' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('MacBook Air M2');
+  expect(screen.getByRole('dialog')).not.toHaveTextContent('iPad viejo');
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Ver los anteriores (1)' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('iPad viejo');
+  expect(screen.getByRole('dialog')).toHaveTextContent('En camino');
 });

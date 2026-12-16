@@ -22,3 +22,23 @@ test('alta Apple permite modelo preconfigurado y casillero; conserva costo unita
  const body=api.post.mock.calls.find(([path])=>path==='/productos')[1];expect(body).not.toHaveProperty('soloInventario');expect(body).not.toHaveProperty('referenciaId');
  await waitFor(()=>expect(api.put).toHaveBeenCalledWith('/tracking/producto/500',{casillero:'Walter',estado:'comprado_sin_tracking'}));expect(saved).toHaveBeenCalled();
 });
+
+test('Compra Lima guarda el precio en soles sin pedir casillero ni asignar tracking de importación', async () => {
+  render(<ModalProducto onSaved={jest.fn()} onClose={jest.fn()} />);
+  changeSelect('Accesorios', 'accesorios');
+  changeSelect('Apple Pencil', 'Apple Pencil');
+  changeSelect('Apple Pencil USB-C', 'Apple Pencil USB-C');
+  changeSelect('Nuevo', 'nuevo');
+  fireEvent.change(field('Casillero'), { target: { value: 'Walter' } });
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Compra Lima' }));
+  for (const label of ['Casillero', 'Valor DEC ($)', 'Peso (kg)', 'Tipo de cambio de compra', 'Vincular envio']) {
+    expect(screen.queryByText(label)).not.toBeInTheDocument();
+  }
+  fireEvent.change(screen.getByLabelText('Precio total del lote (S/)'), { target: { value: '125.50' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar', exact: true }));
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/productos', expect.objectContaining({
+    compraLima: true,
+    valor: { valorProducto: 125.50, monedaCompra: 'PEN', peso: 0, valorDec: 0, fechaCompra: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) },
+  })));
+  expect(api.put).not.toHaveBeenCalled();
+});

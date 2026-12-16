@@ -1,6 +1,6 @@
 import VentaResolutionModal from '../components/VentaResolutionModal';
 import AccessorySalesPanel from '../components/AccessorySalesPanel';
-import { accessoryProfitRows, includedAccessorySales } from '../utils/accessoryProfitRows';
+import { accessoryProfitRows, includedAccessorySales, saleProductCode } from '../utils/accessoryProfitRows';
 // src/pages/Ganancias.js
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionButton, PageHeader, StatCard, LoadingState, ErrorState, formatDisplayMoney } from '../components/ui/VisualUI';
@@ -105,8 +105,9 @@ const splitMetrics = (venta, seller) => {
   const desglose = venta.desgloseAccesorios?.length && !venta.costoPendiente;
   const ingreso = (Number(venta.precioVenta ?? 0) - (desglose ? Number(venta.precioDevuelto || 0) : 0)) / 2;
   const ajusteDevolucion = Number(venta.precioDevuelto || 0) - Number(venta.costoDevuelto || 0);
-  const diferenciaCambio = venta.producto?.valor?.monedaCompra === 'PEN' ? 0 : valorUsd * (tc - Number(venta.tipoCambio || tc));
-  const costo = desglose ? (saleCost(venta) + diferenciaCambio) / 2 : (valorUsd * tc + envio + ajusteDevolucion) / 2;
+  const compraEnSoles = venta.producto?.valor?.monedaCompra === 'PEN';
+  const diferenciaCambio = compraEnSoles ? 0 : valorUsd * (tc - Number(venta.tipoCambio || tc));
+  const costo = desglose ? (saleCost(venta) + diferenciaCambio) / 2 : (valorUsd * (compraEnSoles ? 1 : tc) + envio + ajusteDevolucion) / 2;
   const ganancia = ingreso - costo;
   return { ingreso, costo, ganancia };
 };
@@ -421,6 +422,7 @@ export default function Ganancias({ setVista }) {
               <tbody>
                 {ventasSinVendedor.map((v) => {
                   const p = v.producto || {};
+                  const codigo = saleProductCode(p, v.productoId);
                   const val = p.valor || {};
                   const costoTotal = saleCost(v);
                   const precioVenta = Number(v.precioVenta ?? 0);
@@ -430,7 +432,9 @@ export default function Ganancias({ setVista }) {
                     <tr key={v.id} className="border-t">
                       <td className="p-2 align-top">
                         <span style={nameCellStyle} title={nombreProducto(p)}>{nombreProducto(p) || '--'}</span>
+                        {codigo && <span className="block text-xs text-slate-600">{codigo}</span>}
                         {includedAccessorySales(v).map((item) => <div key={item.id} className="text-xs text-slate-600">
+                          {item.codigoProducto && `${item.codigoProducto} · `}
                           {item.nombre} · Ganancia {item.costoPendiente ? 'pendiente' : fmtSoles(item.precioVenta - item.costoVendido)}
                         </div>)}
                       </td>
@@ -562,6 +566,7 @@ function ColVendedor({
             ) : (
               rows.map(v => {
                 const p = v.producto || {};
+                const codigo = saleProductCode(p, v.productoId);
                 const val = p.valor || {};
                 const share = Number(v.__share ?? 1);
                 const split = v.__split;
@@ -581,6 +586,7 @@ function ColVendedor({
                     <td className="p-2 align-top">
                       <div className="flex flex-col">
                         <span style={nameCellStyle} title={nombreProducto(p)}>{nombreProducto(p) || '--'}</span>
+                        {codigo && <span className="text-xs text-slate-600">{codigo}</span>}
                         {share !== 1 && (
                           <span className="text-[10px] uppercase text-gray-500">
                             50% compartido
@@ -767,6 +773,7 @@ function ModalSunat({ seller, onClose, ventas }) {
       return [{
         id: v.id,
         nombre: nombreProducto(p),
+        codigo: saleProductCode(p, v.productoId),
         valorDecUSD,
         decSoles,
         envioSoles,
@@ -913,6 +920,7 @@ function ModalSunat({ seller, onClose, ventas }) {
                     <td className="p-2 align-top">
                       <div className="flex flex-col">
                         <span style={nameCellStyle} title={f.nombre}>{f.nombre || '--'}</span>
+                        {f.codigo && <span className="text-xs text-slate-600">{f.codigo}</span>}
                         {f.split && (
                           <span className="text-[10px] uppercase text-gray-500">
                             50% compartido

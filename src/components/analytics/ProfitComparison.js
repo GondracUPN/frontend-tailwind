@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { getAnalyticsSummary, getProfitComparison } from '../../services/analytics';
 import { formatCurrency, formatPercent } from './format';
+import { periodoLegible } from './guia';
 
 function trendMeta(value) {
-  if (value == null || value === 0) return { arrow: '->', cls: 'text-gray-500' };
-  if (value > 0) return { arrow: '^', cls: 'text-emerald-600' };
-  return { arrow: 'v', cls: 'text-red-600' };
+  if (value == null || value === 0) return { arrow: '=', cls: 'text-gray-500' };
+  if (value > 0) return { arrow: '▲', cls: 'text-emerald-600' };
+  return { arrow: '▼', cls: 'text-red-600' };
 }
 
 function formatDelta(value, suffix = '') {
@@ -15,14 +16,14 @@ function formatDelta(value, suffix = '') {
   return `${n > 0 ? '+' : ''}${n}${suffix}`;
 }
 
-function SummaryCard({ title, current, previous, deltaAbs, deltaPct, isPercent }) {
+function SummaryCard({ title, current, previous, deltaAbs, deltaPct, isPercent, neutral }) {
   const trend = trendMeta(deltaAbs);
   return (
     <div className="border rounded-lg p-3 bg-gray-50">
       <div className="text-xs text-gray-500">{title}</div>
       <div className="text-lg font-semibold mt-1">{current}</div>
       <div className="text-xs text-gray-500">Anterior: {previous}</div>
-      <div className={`text-xs font-medium mt-1 ${trend.cls}`}>
+      <div className={`text-xs font-medium mt-1 ${neutral ? 'text-slate-600' : trend.cls}`}>
         {trend.arrow} {formatDelta(deltaAbs, isPercent ? ' pp' : '')} ({formatDelta(deltaPct, '%')})
       </div>
     </div>
@@ -45,7 +46,7 @@ function MarginSummaryCard({
       <div className="text-xs text-gray-500">{title}</div>
       <div className="grid grid-cols-2 gap-3 mt-2">
         <div>
-          <div className="text-xs text-gray-500">Utilidad</div>
+          <div className="text-xs text-gray-500">Margen</div>
           <div className="text-lg font-semibold">{formatPercent(utilidad)}</div>
           <div className="text-xs text-gray-500">Anterior: {formatPercent(utilidadPrev)}</div>
           <div className={`text-xs font-medium mt-1 ${trendU.cls}`}>
@@ -84,7 +85,7 @@ function ProfitSummaryCard({
       <div className="text-xs text-gray-500">{title}</div>
       <div className="grid grid-cols-2 gap-3 mt-2">
         <div>
-          <div className="text-xs text-gray-500">Bruta</div>
+          <div className="text-xs text-gray-500">Ganancia bruta</div>
           <div className="text-lg font-semibold">{formatCurrency(normal)}</div>
           <div className="text-xs text-gray-500">Anterior: {formatCurrency(normalPrev)}</div>
           <div className={`text-xs font-medium mt-1 ${trendN.cls}`}>
@@ -208,15 +209,15 @@ export default function ProfitComparison({ from, to, filters, mode = 'month', on
   const realProfitCurr = +(current.income - purchasesCurr).toFixed(2);
   const realProfitPrev = +(previous.income - purchasesPrev).toFixed(2);
   const realProfitAbs = +(realProfitCurr - realProfitPrev).toFixed(2);
-  const realProfitPct = realProfitPrev === 0 ? (realProfitCurr === 0 ? 0 : null) : +(((realProfitCurr - realProfitPrev) / realProfitPrev) * 100).toFixed(2);
+  const realProfitPct = realProfitPrev <= 0 ? (realProfitCurr === realProfitPrev ? 0 : null) : +(((realProfitCurr - realProfitPrev) / realProfitPrev) * 100).toFixed(2);
 
   return (
     <div className="bg-white rounded-xl border shadow-sm p-5">
       <div className="flex items-center justify-between mb-4">
         <div>
-          <h3 className="text-lg font-semibold">Comparacion</h3>
+          <h3 className="text-lg font-semibold">Este período contra el anterior</h3>
           <div className="text-xs text-gray-500">
-            Actual: {from} al {to} - Anterior: {previousRange?.from} al {previousRange?.to}
+            Del {periodoLegible(from)} al {periodoLegible(to)}, comparado con {periodoLegible(previousRange?.from)} al {periodoLegible(previousRange?.to)}
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -239,21 +240,22 @@ export default function ProfitComparison({ from, to, filters, mode = 'month', on
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
         <SummaryCard
-          title="Ingresos"
+          title="Lo que vendiste"
           current={formatCurrency(current.income)}
           previous={formatCurrency(previous.income)}
           deltaAbs={delta.incomeAbs}
           deltaPct={delta.incomePct}
         />
         <SummaryCard
-          title="Costo de vendidos"
+          title="Lo que costó lo vendido"
           current={formatCurrency(current.cost)}
           previous={formatCurrency(previous.cost)}
+          neutral
           deltaAbs={delta.costAbs}
           deltaPct={delta.costPct}
         />
         <ProfitSummaryCard
-          title="Ganancia bruta / movimiento de compras*"
+          title="Lo que ganaste"
           normal={current.profit}
           normalPrev={previous.profit}
           normalDeltaAbs={delta.profitAbs}
@@ -264,7 +266,7 @@ export default function ProfitComparison({ from, to, filters, mode = 'month', on
           realDeltaPct={realProfitPct}
         />
         <MarginSummaryCard
-          title="Margenes"
+          title="Qué tan rentable fue"
           utilidad={utilidadCurr}
           utilidadPrev={utilidadPrev}
           utilidadDelta={utilidadPp}
@@ -274,7 +276,7 @@ export default function ProfitComparison({ from, to, filters, mode = 'month', on
         />
         {current.orders != null ? (
           <SummaryCard
-            title="Ventas totales"
+            title="Cantidad de ventas"
             current={current.orders}
             previous={previous.orders}
             deltaAbs={delta.ordersAbs}
@@ -283,7 +285,7 @@ export default function ProfitComparison({ from, to, filters, mode = 'month', on
         ) : null}
         {current.avgTicket != null ? (
           <SummaryCard
-            title="Ticket promedio"
+            title="Venta promedio"
             current={formatCurrency(current.avgTicket)}
             previous={formatCurrency(previous.avgTicket)}
             deltaAbs={delta.avgTicketAbs}
@@ -292,9 +294,9 @@ export default function ProfitComparison({ from, to, filters, mode = 'month', on
         ) : null}
       </div>
 
-      <p className="mb-3 text-xs text-amber-700">* Ventas menos compras refleja movimiento registrado. No representa utilidad neta ni flujo de caja real.</p>
+      <p className="mb-3 text-xs text-amber-700">* Ventas menos compras solo compara lo vendido con lo comprado en las mismas fechas. No es tu ganancia. «pp» son puntos de porcentaje: pasar de 23% a 25% son +2 pp.</p>
       <div className="bg-gray-50 rounded-lg p-3 mb-4">
-        <div className="text-xs text-gray-500 mb-2">Insights</div>
+        <div className="text-xs text-gray-500 mb-2">Qué cambió</div>
         <ul className="space-y-1 text-sm text-gray-700">
           {(insights || []).map((ins, idx) => (
             <li
@@ -312,11 +314,11 @@ export default function ProfitComparison({ from, to, filters, mode = 'month', on
           <table className="w-full text-sm">
             <thead className="bg-gray-100">
               <tr className="text-left text-gray-600">
-                <th className="py-2 px-3">Metrica</th>
+                <th className="py-2 px-3">Dato</th>
                 <th className="py-2 px-3">Actual</th>
                 <th className="py-2 px-3">Anterior</th>
-                <th className="py-2 px-3">Delta</th>
-                <th className="py-2 px-3">Delta %</th>
+                <th className="py-2 px-3">Cambio</th>
+                <th className="py-2 px-3">Cambio %</th>
               </tr>
             </thead>
             <tbody>
@@ -349,7 +351,7 @@ export default function ProfitComparison({ from, to, filters, mode = 'month', on
                 <td className="py-2 px-3">{realProfitPct == null ? '--' : formatDelta(realProfitPct, '%')}</td>
               </tr>
               <tr className="border-t">
-                <td className="py-2 px-3">Utilidad</td>
+                <td className="py-2 px-3">Margen</td>
                 <td className="py-2 px-3">{formatPercent(utilidadCurr)}</td>
                 <td className="py-2 px-3">{formatPercent(utilidadPrev)}</td>
                 <td className="py-2 px-3">{formatDelta(utilidadPp, ' pp')}</td>

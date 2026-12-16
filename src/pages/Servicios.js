@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import api from '../api';
 import CatalogoAppleAdmin from '../components/CatalogoAppleAdmin';
 import EveryMacImportAdmin from '../components/EveryMacImportAdmin';
+import DeudasEliminadas from '../components/DeudasEliminadas';
 import LoginGastos from './LoginGastos';
 import { EXPENSE_CATEGORY_OPTIONS } from '../utils/expenseConcepts';
 import { getExpenseConcepts, notifyExpenseConceptsChanged } from '../services/expenseConceptCatalog';
@@ -122,7 +123,7 @@ function UsuariosAdmin() {
   );
 }
 
-function InventarioAdmin({ onIrProductos }) {
+function InventarioAdmin({ onIrProductos, onIrInventario }) {
   const [productos, setProductos] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -200,7 +201,9 @@ function InventarioAdmin({ onIrProductos }) {
       const last = lastTrackingById[p.id];
       if (venta) {
         map[p.id] = { label: 'Vendido', cls: 'bg-green-100 text-green-800 border border-green-300' };
-      } else if ((last?.estado || '').toLowerCase() === 'recogido') {
+      } else if (p.catalogoFaltantes?.length) {
+        map[p.id] = { label: `Falta ${p.catalogoFaltantes.join(' y ')}`, cls: 'bg-amber-50 text-amber-800 border border-amber-200' };
+      } else if (p.origen === 'compra_lima' || (last?.estado || '').toLowerCase() === 'recogido') {
         map[p.id] = { label: 'Disponible', cls: 'bg-yellow-100 text-yellow-800 border border-yellow-300' };
       } else {
         map[p.id] = { label: 'En espera', cls: 'bg-gray-100 text-gray-700 border border-gray-300' };
@@ -214,29 +217,10 @@ function InventarioAdmin({ onIrProductos }) {
     [statusById],
   );
 
-  const upsertProducto = useCallback((saved, tracking) => {
-    if (!saved?.id) {
-      load();
-      return;
-    }
-    const withTracking = tracking
-      ? {
-          ...saved,
-          tracking: [
-            ...(Array.isArray(saved.tracking) ? saved.tracking : []),
-            { ...tracking, productoId: saved.id },
-          ],
-        }
-      : saved;
-    setProductos((prev) => {
-      const exists = prev.some((p) => p.id === saved.id);
-      return exists
-        ? prev.map((p) => (p.id === saved.id ? { ...p, ...withTracking } : p))
-        : [withTracking, ...prev];
-    });
-    setVentasMap((prev) => ({ ...prev, [saved.id]: prev[saved.id] ?? null }));
+  const onProductoGuardado = () => {
     setOpenModal(false);
-  }, [load]);
+    void load();
+  };
 
   const enviarDisponiblesAlCatalogo = async () => {
     try {
@@ -244,7 +228,7 @@ function InventarioAdmin({ onIrProductos }) {
       const res = await api.post('/productos/catalog-sync', {});
       const r = res?.data ?? res;
       const errs = Array.isArray(r?.errores) ? r.errores.length : 0;
-      alert(`Procesados: ${r.marcados ?? r.enviados ?? 0} / ${r.total ?? visibles.length}. Enviados nuevos: ${r.enviados ?? 0}. Errores: ${errs}`);
+      alert(`Procesados: ${r.marcados ?? r.enviados ?? 0} / ${r.total ?? listos.length}. Enviados nuevos: ${r.enviados ?? 0}. Errores: ${errs}`);
       await load();
     } catch (e) {
       alert('No se pudo sincronizar con el catálogo');
@@ -253,22 +237,22 @@ function InventarioAdmin({ onIrProductos }) {
     }
   };
 
-  // El backend solo devuelve productos recogidos, en almacén y con la sesión de fotos terminada.
   const visibles = React.useMemo(() => {
-    return (productos || []).filter((p) => getVentaStatus(p).label === 'Disponible' && !p.catalogoEnviado);
+    return productos.filter((p) => !p.catalogoEnviado && (getVentaStatus(p).label === 'Disponible' || p.catalogoFaltantes?.length));
   }, [productos, getVentaStatus]);
+  const listos = visibles.filter((p) => getVentaStatus(p).label === 'Disponible');
 
   return (
-    <div className="bg-white rounded-2xl p-4 shadow">
+    <section aria-labelledby="servicios-inventario-title" className="bg-white rounded-2xl p-4 shadow">
       <div className="mb-3">
-        <h2 className="text-xl font-semibold">Inventario · Listos</h2>
-        <p className="mt-1 text-sm text-gray-500">Solo productos disponibles, confirmados en almacén y con la sesión de fotos terminada.</p>
+        <h2 id="servicios-inventario-title" className="text-xl font-semibold">Inventario · Listos</h2>
+        <p className="mt-1 text-sm text-gray-500">Para enviar un producto al catálogo, confirma Almacén y Fotos en Inventario.</p>
       </div>
       <div className="flex gap-2 mb-3 flex-wrap">
         <button onClick={()=>setOpenModal(true)} className="bg-green-600 text-white px-3 py-2 rounded">Agregar producto</button>
         <button onClick={load} className="bg-gray-200 px-3 py-2 rounded">Refrescar</button>
         <button onClick={onIrProductos} className="bg-indigo-600 text-white px-3 py-2 rounded">Ver en Productos</button>
-        <button disabled={!visibles.length || loading} onClick={enviarDisponiblesAlCatalogo} className="bg-amber-500 text-white px-3 py-2 rounded disabled:cursor-not-allowed disabled:opacity-50">Enviar listos al catálogo</button>
+        <button disabled={!listos.length || loading} onClick={enviarDisponiblesAlCatalogo} className="bg-amber-500 text-white px-3 py-2 rounded disabled:cursor-not-allowed disabled:opacity-50">Enviar listos al catálogo</button>
       </div>
       {loading ? <p>Cargando...</p> : error ? <p className="text-red-600">{error}</p> : (
         <table className="w-full text-sm">
@@ -284,13 +268,14 @@ function InventarioAdmin({ onIrProductos }) {
             {visibles.map(p => (
               <tr key={p.id} className="border-t">
                 <td className="p-2">{p.id}</td>
-                <td className="p-2">{p.tipo}</td>
+                <td className="p-2">{p.tipo}{p.origen === 'compra_lima' && <span className="block text-xs text-slate-600">Compra Lima</span>}</td>
                 <td className="p-2">{p.estado}</td>
                 <td className="p-2">
                   {(() => {
                     const s = getVentaStatus(p);
                     return <span className={`px-2 py-1 rounded text-xs ${s.cls}`}>{s.label}</span>;
                   })()}
+                  {p.catalogoFaltantes?.length > 0 && <button type="button" onClick={onIrInventario} className="ml-2 text-xs font-medium text-indigo-700 underline">Ir a Inventario</button>}
                 </td>
               </tr>
             ))}
@@ -307,11 +292,11 @@ function InventarioAdmin({ onIrProductos }) {
         <Suspense fallback={null}>
           <ModalProducto
             onClose={() => setOpenModal(false)}
-            onSaved={upsertProducto}
+            onSaved={onProductoGuardado}
           />
         </Suspense>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -755,8 +740,9 @@ export default function Servicios({ setVista }) {
       </div>
 
       <div className="grid md:grid-cols-2 gap-6">
-        {isAdmin && <><UsuariosAdmin /><InventarioAdmin onIrProductos={() => setVista('productos')} /><TarifasAdmin /></>}
+        {isAdmin && <><UsuariosAdmin /><InventarioAdmin onIrProductos={() => setVista('productos')} onIrInventario={() => setVista('inventario')} /><TarifasAdmin /></>}
         <Catalogos key={user.id} isAdmin={isAdmin} userId={user.id} />
+        <DeudasEliminadas key={`deudas-${user.id}`} isAdmin={isAdmin} />
         {!isAdmin && <PreferenciasAnalisisGastos key={`analisis-${user.id}`} />}
         {isAdmin && <><EveryMacImportAdmin /><CatalogoAppleAdmin /></>}
       </div>

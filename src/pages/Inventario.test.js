@@ -991,6 +991,38 @@ test('guarda el precio en soles dentro de la ficha', async () => {
   expect(api.patch).not.toHaveBeenCalledWith('/productos/42', expect.anything());
 });
 
+test.each(['Guardar ficha', 'Cerrar ficha', 'Cerrar', 'fondo'])('guarda una ficha con solo texto mediante %s', async (action) => {
+  api.get.mockResolvedValue([{ ...entry, reglas: { tipo: 'iphone', serial: { visible: true, required: true } } }]);
+  api.patch.mockImplementation(async (_, payload) => ({ ...payload }));
+  render(<Inventario setVista={jest.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Completar ficha' }));
+  const dialog = screen.getByRole('dialog', { name: 'Completar ficha de inventario' });
+  const editor = within(dialog);
+  expect(editor.queryByText(/Guardar como ficha completa/)).not.toBeInTheDocument();
+  const observaciones = 'Equipo revisado, sin foto';
+  fireEvent.change(editor.getByLabelText('Observaciones'), { target: { value: observaciones } });
+  if (action === 'fondo') fireEvent.mouseDown(dialog);
+  else fireEvent.click(editor.getByRole('button', { name: action }));
+
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(api.patch).toHaveBeenCalledWith('/inventario/42', expect.objectContaining({ observaciones }));
+  expect(api.patch.mock.calls[0][1]).not.toHaveProperty('exigirCompleta');
+  expect(api.post).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Completar ficha' }));
+  expect(screen.getByLabelText('Observaciones')).toHaveValue(observaciones);
+});
+
+test('conserva el texto abierto cuando falla el guardado al cerrar', async () => {
+  api.patch.mockRejectedValueOnce(new Error('Sin conexión'));
+  render(<Inventario setVista={jest.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Completar ficha' }));
+  const editor = within(screen.getByRole('dialog', { name: 'Completar ficha de inventario' }));
+  fireEvent.change(editor.getByLabelText('Observaciones'), { target: { value: 'Pendiente de revisar' } });
+  fireEvent.click(editor.getByRole('button', { name: 'Cerrar ficha' }));
+  expect(await editor.findByRole('alert')).toHaveTextContent('Sin conexión');
+  expect(editor.getByLabelText('Observaciones')).toHaveValue('Pendiente de revisar');
+});
+
 test('copia los datos disponibles con el formato de iPhone y el precio normal', async () => {
   const writeText = jest.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', {
@@ -1200,7 +1232,6 @@ const openScanner = async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Completar ficha' }));
   const scanFile = new File(['imagen temporal'], 'identificadores.jpg', { type: 'image/jpeg' });
   fireEvent.change(screen.getByLabelText('Imagen temporal para escanear'), { target: { files: [scanFile] } });
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Detectar SN / IMEI' })).toBeEnabled());
 };
 
 test('Inventario: una respuesta OCR que llega después de quitar la imagen no rellena la ficha', async () => {
@@ -1209,7 +1240,6 @@ test('Inventario: una respuesta OCR que llega después de quitar la imagen no re
   api.post.mockImplementation((path, body) => new Promise((r) => { resolve = () => r(visionResult({ requestToken: body.requestToken })); }));
   render(<Inventario setVista={jest.fn()} />);
   await openScanner();
-  fireEvent.click(screen.getByRole('button', { name: 'Detectar SN / IMEI' }));
   await waitFor(() => expect(api.post).toHaveBeenCalledWith('/ocr/vision', expect.objectContaining({ requestToken: expect.any(String) }), expect.objectContaining({ signal: expect.any(Object) })));
   const { signal } = api.post.mock.calls[0][2];
   fireEvent.click(screen.getByRole('button', { name: 'Quitar imagen temporal' }));
@@ -1230,35 +1260,35 @@ test('Inventario: en un Mac los IMEI detectados no se asignan y el serial sí', 
   api.post.mockImplementation((path, body) => Promise.resolve(visionResult({ requestToken: body.requestToken })));
   render(<Inventario setVista={jest.fn()} />);
   await openScanner();
-  fireEvent.click(screen.getByRole('button', { name: 'Detectar SN / IMEI' }));
   expect(await screen.findByText(/este modelo no admite IMEI/)).toBeInTheDocument();
   expect(screen.queryByLabelText('IMEI 1')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Usar como IMEI/ })).not.toBeInTheDocument();
   expect(screen.getByPlaceholderText('Número de serie')).toHaveValue('C02ABCDE1234');
 });
 
-test('detecta todos los identificadores y mantiene la lupa mientras se corrigen', async () => {
+test.each(['seleccionar', 'arrastrar'])('detecta automáticamente al %s una imagen y mantiene la lupa', async (action) => {
   api.get.mockResolvedValue([entry]);
   api.post.mockImplementation((path, body) => Promise.resolve(visionResult({ requestToken: body.requestToken })));
   render(<Inventario setVista={jest.fn()} />);
 
   fireEvent.click(await screen.findByRole('button', { name: 'Completar ficha' }));
   const scanFile = new File(['imagen temporal'], 'identificadores.jpg', { type: 'image/jpeg' });
-  fireEvent.change(screen.getByLabelText('Imagen temporal para escanear'), { target: { files: [scanFile] } });
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Detectar SN / IMEI' })).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', { name: 'Detectar SN / IMEI' }));
+  const input = screen.getByLabelText('Imagen temporal para escanear');
+  if (action === 'arrastrar') fireEvent.drop(input.closest('label'), { dataTransfer: { files: [scanFile] } });
+  else fireEvent.change(input, { target: { files: [scanFile] } });
 
   expect(await screen.findByText('490154203237518')).toBeInTheDocument();
   expect(screen.getByText('356938035643809')).toBeInTheDocument();
   expect(screen.getByLabelText('IMEI 1')).toHaveValue('490154203237518');
   expect(screen.getByLabelText('IMEI 2')).toHaveValue('356938035643809');
+  expect(api.post).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Ampliar foto' }));
   expect(screen.getByText('Lupa · 150%')).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('IMEI 1'), { target: { value: '490154203237519' } });
   expect(screen.getByText('Lupa · 150%')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Quitar imagen temporal' }));
   expect(screen.queryByRole('img', { name: 'Revisión ampliada para SN e IMEI' })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Detectar SN / IMEI' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Volver a detectar SN / IMEI' })).toBeDisabled();
 });
 
 test('no mezcla stock del mismo accesorio comprado por personas distintas', () => {
@@ -1303,7 +1333,7 @@ test('precarga el catálogo al entrar en accesorios y conserva los datos al cerr
     const editor = await screen.findByRole('dialog', { name: 'Completar ficha de inventario' });
     expect(dialog).toHaveAttribute('open');
     expect(dialog).toContainElement(editor);
-    fireEvent.click(within(editor).getByRole('button', { name: 'Cancelar' }));
+    fireEvent.click(within(editor).getByRole('button', { name: 'Cerrar' }));
     expect(screen.queryByRole('dialog', { name: 'Completar ficha de inventario' })).not.toBeInTheDocument();
     expect(dialog).toHaveAttribute('open');
     expect(within(dialog).getByLabelText('Buscar en catálogo')).toHaveValue('Cable');

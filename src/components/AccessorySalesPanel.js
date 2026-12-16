@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { formatDisplayMoney } from './ui/VisualUI';
 import { formatProfitProductName } from '../utils/productName';
+import { saleProductCode } from '../utils/accessoryProfitRows';
 
 const dateLabel = (value) => {
   const parts = String(value || '').slice(0, 10).split('-');
@@ -37,11 +38,12 @@ export default function AccessorySalesPanel({ id, seller, period, groups, onEdit
               </div>
               <ul className="divide-y divide-slate-100">
                 {group.sales.map((sale) => {
+                  const codigo = sale.codigoProducto || saleProductCode(sale.producto, sale.productoId, true);
                   const units = Math.max(0, Number(sale.cantidad || 1) - Number(sale.cantidadDevuelta || 0));
                   const revenue = (Number(sale.precioVenta || 0) - Number(sale.precioDevuelto || 0)) * Number(sale.__share ?? 1);
                   return <li key={sale.id} className="px-4 py-4">
                     <div className="flex items-start justify-between gap-3">
-                      <div className="text-sm text-slate-700"><p>{dateLabel(sale.fechaVenta)}</p><p className="mt-1 text-xs text-slate-500">{units} {units === 1 ? 'unidad' : 'unidades'}{sale.cantidadDevuelta > 0 ? ` · ${sale.cantidadDevuelta} devuelta(s)` : ''}{Number(sale.__share ?? 1) !== 1 ? ' · 50% compartido' : ''}</p></div>
+                      <div className="text-sm text-slate-700"><p>{codigo && `${codigo} · `}{dateLabel(sale.fechaVenta)}</p><p className="mt-1 text-xs text-slate-500">{units} {units === 1 ? 'unidad' : 'unidades'}{sale.cantidadDevuelta > 0 ? ` · ${sale.cantidadDevuelta} devuelta(s)` : ''}{Number(sale.__share ?? 1) !== 1 ? ' · 50% compartido' : ''}</p></div>
                       <p className="shrink-0 text-sm font-semibold tabular-nums text-slate-900">{sale.equipo && sale.precioVenta == null ? 'Pendiente' : formatDisplayMoney(revenue)}</p>
                     </div>
                     {sale.equipo ? <p className="mt-2 text-xs text-slate-600">Incluido con {formatProfitProductName(sale.equipo)} · Ganancia {sale.costoPendiente ? 'pendiente' : formatDisplayMoney(revenue - Number(sale.costoVendido) * Number(sale.__share ?? 1))}</p> : <div className="mt-3 flex flex-wrap gap-2">

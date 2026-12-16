@@ -102,12 +102,15 @@ test('el administrador edita con el catálogo de la cuenta externa seleccionada'
   }
 });
 
-test('D.Extra excluye un préstamo archivado y Gastos conserva el movimiento y el efectivo', async () => {
+test('Gastos elimina un préstamo archivado en D.Extra y devuelve el efectivo', async () => {
   const originalFetch = global.fetch;
   global.fetch = jest.fn(async () => ({ ok: true, json: async () => [] }));
   localStorage.setItem('token', 'sesion-prueba');
   localStorage.setItem('user', JSON.stringify({ id: 2, username: 'renato', role: 'user' }));
   let prestamoArchivadoAt = null;
+  let deleted = false;
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+  api.del = jest.fn(async () => { deleted = true; return { ok: true }; });
   let prestamoPersona = 'Jorge';
   const loanRow = () => ({ id: 70, metodoPago: 'debito', concepto: 'prestamos', moneda: 'PEN', monto: 100, fecha: '2026-12-01', tarjeta: 'efectivo', prestamoPersona, prestamoArchivadoAt });
   global.fetch.mockImplementation(async (_url, options = {}) => {
@@ -124,7 +127,7 @@ test('D.Extra excluye un préstamo archivado y Gastos conserva el movimiento y e
   });
   api.get.mockImplementation(async (path) => {
     if (path === '/wallet') return { efectivoPen: 300, efectivoUsd: 0 };
-    if (path === '/gastos') return [
+    if (path === '/gastos') return deleted ? [] : [
       loanRow(),
       { id: 71, metodoPago: 'debito', concepto: 'devolucion_prestamo', moneda: 'PEN', monto: 30, fecha: '2026-12-03', tarjeta: 'efectivo', prestamoId: 70 },
     ];
@@ -161,14 +164,23 @@ test('D.Extra excluye un préstamo archivado y Gastos conserva el movimiento y e
     const patch = global.fetch.mock.calls.find(([, options]) => options?.method === 'PATCH');
     expect(patch[0]).toMatch(/\/gastos\/70$/);
     expect(JSON.parse(patch[1].body)).toMatchObject({ concepto: 'prestamo_cliente', prestamoPersona: 'Jorge G.' });
-    fireEvent.click(actions.getByRole('button', { name: 'Quitar de D.Extra' }));
+    fireEvent.click(screen.getByRole('button', { name: 'D.Extra (1)' }));
+    const extra = within(screen.getByRole('dialog', { name: 'D.Extra' }));
+    fireEvent.click(extra.getByRole('button', { name: 'Ver pagos y detalles' }));
+    fireEvent.click(extra.getByRole('button', { name: 'Quitar de D.Extra' }));
     expect(await screen.findByText('Fuera de D.Extra')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'D.Extra (0)' }));
-    expect(within(screen.getByRole('dialog', { name: 'D.Extra' })).getByText('No hay saldos pendientes.')).toBeInTheDocument();
+    expect(extra.getByText('No hay saldos pendientes.')).toBeInTheDocument();
+    fireEvent.click(extra.getByRole('button', { name: 'Cerrar' }));
     expect(api.patch).toHaveBeenCalledWith('/gastos/prestamos-cliente/70/archivar', {});
     expect(screen.getByRole('cell', { name: 'Devolución de préstamo' })).toBeInTheDocument();
     expect(screen.getByText('S/ 230.00')).toBeInTheDocument();
+    // Aunque ya esté fuera de D.Extra, la papelera lo elimina de verdad.
+    fireEvent.click(screen.getByRole('button', { name: 'Eliminar préstamo' }));
+    expect(await screen.findByText('S/ 300.00')).toBeInTheDocument();
+    expect(api.del).toHaveBeenCalledWith('/gastos/prestamos-cliente/70');
+    expect(screen.queryByText('Fuera de D.Extra')).not.toBeInTheDocument();
   } finally {
+    confirm.mockRestore();
     global.fetch = originalFetch;
     localStorage.clear();
   }

@@ -2,7 +2,7 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
 import { API_URL } from '../api';
 import { localDateInputValue } from '../utils/dates';
-import { isCapitalMovementConcept, isLoanToClientConcept, isTechnicalExpenseNote, LOAN_TO_CLIENT, normalizeDebitConcept, visibleExpenseNotes } from '../utils/expenseConcepts';
+import { INSTALLMENT_COUNTS, isCapitalMovementConcept, isLoanToClientConcept, isTechnicalExpenseNote, LOAN_TO_CLIENT, normalizeDebitConcept, normalizeExpenseConcept, visibleExpenseNotes } from '../utils/expenseConcepts';
 import CloseX from './CloseX';
 import { formatPending500, getPending500 } from '../utils/pending500';
 
@@ -16,7 +16,10 @@ const EMPTY_CONCEPTS = [];
 
 const normalizeEditConcept = (g, isCredito) => {
   const concept = g?.concepto || '';
-  if (isCredito) return concept;
+  if (isCredito) {
+    return ['deuda_cuotas', 'deuda_en_cuotas', 'compras_cuotas'].includes(normalizeExpenseConcept(concept))
+      ? 'deuda_cuotas' : concept;
+  }
   if (isLoanToClientConcept(concept)) return LOAN_TO_CLIENT;
   switch (normalizeDebitConcept(concept)) {
     case 'inversion': return 'bolsa';
@@ -28,7 +31,14 @@ const normalizeEditConcept = (g, isCredito) => {
 
 export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConcepts = EMPTY_CONCEPTS, externalUserId }) {
   const isCredito = gasto?.metodoPago === 'credito';
+  const wasInstallmentExpense = isCredito && normalizeEditConcept(gasto, isCredito) === 'deuda_cuotas';
+  const storedInstallmentCount = Number(gasto?.cuotasMeses);
+  const initialInstallmentCount = wasInstallmentExpense && Number.isSafeInteger(storedInstallmentCount) && storedInstallmentCount > 0
+    ? storedInstallmentCount : '';
+  const installmentCounts = initialInstallmentCount && !INSTALLMENT_COUNTS.includes(initialInstallmentCount)
+    ? [...INSTALLMENT_COUNTS, initialInstallmentCount].sort((a, b) => a - b) : INSTALLMENT_COUNTS;
   const [monto, setMonto] = useState(String(Math.abs(Number(gasto?.monto ?? 0)) || ''));
+  const [installmentCount, setInstallmentCount] = useState(initialInstallmentCount);
   const [cantidad500, setCantidad500] = useState(gasto?.cantidad500 ? String(gasto.cantidad500) : '');
   const [ingresoEn500, setIngresoEn500] = useState(Boolean(gasto?.cantidad500));
   const [destinatario500, setDestinatario500] = useState(gasto?.destinatario500 || '');
@@ -49,6 +59,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
   const wasLoan = !isCredito && isLoanToClientConcept(gasto?.concepto);
   const titulo = wasLoan ? 'Editar préstamo' : isCredito ? 'Editar gasto (Crédito)' : 'Editar gasto (Débito)';
   const isLoan = !isCredito && concepto === LOAN_TO_CLIENT;
+  const isInstallmentExpense = isCredito && concepto === 'deuda_cuotas';
 
   const conceptoOptions = useMemo(() => {
     const base = isCredito
@@ -102,11 +113,12 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
     setMoneda(gasto.moneda || 'PEN');
     setTipoCambio(gasto.tasaUsdPen ? String(Number(gasto.tasaUsdPen)) : '');
     setMonto(String(Math.abs(Number(gasto.monto || 0)) || ''));
+    setInstallmentCount(initialInstallmentCount);
     setIngresoEn500(Boolean(gasto.cantidad500));
     setCantidad500(gasto.cantidad500 ? String(gasto.cantidad500) : '');
     setDestinatario500(gasto.destinatario500 || '');
     setNotas(visibleExpenseNotes(gasto.notas, ''));
-  }, [gasto, isCredito]);
+  }, [gasto, isCredito, initialInstallmentCount]);
 
   useEffect(() => {
     const needCards = isCredito || (!isCredito && (concepto === 'pago_tarjeta'));
@@ -137,6 +149,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
     const n = Number(monto);
     if (!isFinite(n) || n <= 0) return setErr('Monto inválido.');
     if (isLoan && !persona.trim()) return setErr('Indica a quién le prestaste.');
+    if (isInstallmentExpense && !installmentCounts.includes(installmentCount)) return setErr('Selecciona el número de cuotas.');
     const isIngresoEn500 = !isCredito && ['ingreso', 'ingresos'].includes(concepto) && moneda === 'PEN' && ingresoEn500;
     if (isIngresoEn500 && (!Number.isInteger(Number(cantidad500)) || Number(cantidad500) < 1 || Number(cantidad500) * 500 > n)) {
       return setErr('La cantidad x500 no puede superar el monto del ingreso.');
@@ -161,6 +174,8 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
       body.cantidad500 = isIngresoEn500 ? Number(cantidad500) : null;
       body.destinatario500 = isIngresoEn500 ? destinatario500 : null;
       if (concepto) body.concepto = concepto;
+      if (isInstallmentExpense) body.cuotasMeses = installmentCount;
+      else if (wasInstallmentExpense) body.cuotasMeses = null;
       if (isLoan) body.prestamoPersona = persona.trim();
       if (isCredito) {
         if (tarjeta) body.tarjeta = tarjeta;
@@ -221,6 +236,15 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
               ))}
             </select>
           </label>
+
+          {isInstallmentExpense && <label className="text-sm">
+            <span className="mb-1 block text-gray-600">Número de cuotas</span>
+            <select className="w-full rounded border px-3 py-2" value={installmentCount}
+              onChange={(event) => setInstallmentCount(event.target.value ? Number(event.target.value) : '')}>
+              <option value="">Seleccionar</option>
+              {installmentCounts.map((count) => <option key={count} value={count}>{count} cuotas</option>)}
+            </select>
+          </label>}
 
           {isLoan && <label className="text-sm">
             <span className="mb-1 block text-gray-600">A quién le prestaste</span>

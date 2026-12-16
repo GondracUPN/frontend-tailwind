@@ -1,9 +1,16 @@
+export function saleProductCode(product, productId, isAccessory = String(product?.tipo || '').trim().toLowerCase() === 'accesorios') {
+  const id = product?.id || productId;
+  const code = isAccessory ? product?.codigoInventario || id : id;
+  return code ? `${isAccessory ? 'ACC' : 'MS'}-${code}` : '';
+}
+
 export function includedAccessorySales(sale) {
   return (sale.desgloseAccesorios || []).filter((item) => item.nombre && Number(item.productoId) !== Number(sale.productoId))
     .map((item) => ({
       id: `${sale.id}-${item.productoId}`,
       equipo: sale.producto,
       nombre: item.nombre,
+      codigoProducto: saleProductCode(item, item.productoId, true),
       cantidad: item.cantidad,
       fechaVenta: sale.fechaVenta,
       precioVenta: item.ingreso,

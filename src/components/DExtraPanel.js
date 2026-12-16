@@ -28,7 +28,7 @@ function DetalleDeudaManual({ debt, onChanged }) {
     run(() => api.del(`/gastos/deudas/${debt.manualDebtId}/pagos/${payment.paymentIndex}`), 'No se pudo anular el pago.');
   };
   const removeDebt = () => {
-    if (!window.confirm(`¿Eliminar la deuda #${debt.manualDebtId} y todos sus pagos? Esta acción no se puede deshacer.`)) return;
+    if (!window.confirm(`¿Eliminar la deuda #${debt.manualDebtId} y todos sus pagos? Podrás restaurarla en Servicios durante 24 horas.`)) return;
     run(() => api.del(`/gastos/deudas/${debt.manualDebtId}`), 'No se pudo eliminar la deuda.');
   };
   return <div className="space-y-2">

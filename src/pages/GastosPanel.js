@@ -14,7 +14,7 @@ import ModalEditarVentaIngreso from '../components/ModalEditarVentaIngreso';
 import PanelVentaCuotas from '../components/ventas/PanelVentaCuotas';
 import DExtraPanel from '../components/DExtraPanel';
 import ModalDeudaManual from '../components/ModalDeudaManual';
-import { archiveClientLoan, ModalDevolucionPrestamo } from '../components/PrestamoClienteForms';
+import { deleteClientLoan, ModalDevolucionPrestamo } from '../components/PrestamoClienteForms';
 import ModalEditarEfectivo from '../components/ModalEditarEfectivo';
 import PrestamosPanel from '../components/PrestamosPanel';
 import ModalAnalisisGastosMes from '../components/ModalAnalisisGastosMes';
@@ -28,6 +28,7 @@ import { notifySalesChanged } from '../utils/salesSync';
 import { hideMonthlyExpense } from '../utils/monthlyExpenses';
 import { getPending500 } from '../utils/pending500';
 import { buildExtraDebts, debtCurrencySymbol } from '../utils/extraDebts';
+import { calcularCompraBudget, totalBolsa, totalDExtra, totalPrestamos } from '../utils/compraBudget';
 import { setStoredValue } from '../utils/storageEvents';
 
 const ModalGastoCreditoMasivo = lazy(() => import('../components/ModalGastoCreditoMasivo'));
@@ -224,6 +225,34 @@ const sellerLabel = (slug) => {
   return '';
 };
 
+const TONO_COMPRA = {
+  normal: ['border-gray-200 bg-gray-50', 'text-gray-500', 'text-gray-900'],
+  bien: ['border-emerald-200 bg-emerald-50', 'text-emerald-700', 'text-emerald-900'],
+  mal: ['border-red-200 bg-red-50', 'text-red-700', 'text-red-900'],
+};
+function MontoCompra({ titulo, monto, nota, tono = 'normal' }) {
+  const [caja, suave, fuerte] = TONO_COMPRA[tono];
+  return <div className={`rounded-xl border p-4 ${caja}`}>
+    <div className={`text-xs font-semibold uppercase tracking-wide ${suave}`}>{titulo}</div>
+    <div className={`mt-2 text-2xl font-semibold ${fuerte}`}>{fmtUsd(monto.usd)}</div>
+    <div className={`mt-1 text-sm font-semibold ${fuerte}`}>{fmtPen(monto.pen)}</div>
+    <div className={`mt-1 text-xs ${suave}`}>{nota}</div>
+  </div>;
+}
+function TotalCompra({ datos, prestamos, pct }) {
+  return <>
+    <div className="mt-2 text-2xl font-semibold text-gray-950">{fmtUsd(datos.total.usd)}</div>
+    <div className="mt-1 text-sm text-gray-700">{fmtPen(datos.total.pen)}</div>
+    <div className="mt-1 text-xs text-gray-600">Si vendes lo invertido ganando {pct}%. Lo demás queda fijo.</div>
+    <dl className="mt-3 space-y-1 border-t border-gray-200 pt-3 text-sm">
+      <div className="flex justify-between gap-3 text-gray-700"><dt>Préstamos que debes</dt><dd className="text-right">- {fmtUsd(prestamos.usd)}<br />- {fmtPen(prestamos.pen)}</dd></div>
+      <div className={`flex justify-between gap-3 font-semibold ${datos.final.usd >= 0 ? 'text-emerald-900' : 'text-red-800'}`}>
+        <dt>Total restando préstamos</dt><dd className="text-right">{fmtUsd(datos.final.usd)}<br />{fmtPen(datos.final.pen)}</dd>
+      </div>
+    </dl>
+  </>;
+}
+
 export default function GastosPanel({ userId: externalUserId, setVista }) {
   const [rows, setRows] = useState([]);
   const [returnSaleId, setReturnSaleId] = useState(null);
@@ -251,8 +280,8 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
   const [showDExtra, setShowDExtra] = useState(false);
   const [repayingLoanId, setRepayingLoanId] = useState(null);
   const [payingManualDebtId, setPayingManualDebtId] = useState(null);
-  const [archivingLoan, setArchivingLoan] = useState(null);
-  const [loanArchiveError, setLoanArchiveError] = useState(null);
+  const [deletingLoan, setDeletingLoan] = useState(null);
+  const [loanDeleteError, setLoanDeleteError] = useState(null);
   const [activeAdelantos, setActiveAdelantos] = useState([]);
   const [showLinePlanner, setShowLinePlanner] = useState(false);
   const [showCompraBudget, setShowCompraBudget] = useState(false);
@@ -681,46 +710,37 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
     setCompraBudgetLoading(true);
     setShowCompraBudgetTotals(false);
     try {
-      const [analytics, adelantosData] = targetSellerSlug
-        ? await Promise.all([
-            getAnalyticsSummary({ vendedor: targetSellerSlug }),
-            api.get('/ventas/adelantos/ultimos')
-              .catch(() => []),
-          ])
-        : [null, []];
+      if (!targetSellerSlug) {
+        setCompraBudget({ seller: '' });
+        return;
+      }
+      const userIdParam = isAdmin && targetUserId != null ? `?userId=${encodeURIComponent(String(targetUserId))}` : '';
+      // La Bolsa se muestra con la misma regla que en Análisis de gastos.
+      const loadBolsa = async () => {
+        const activa = isAdmin
+          || (await api.get('/auth/me/expense-analysis').catch(() => null))?.showInvestmentBolsa === true;
+        return activa ? api.get(`/gastos/bolsa-registro${userIdParam}`) : null;
+      };
+      const [analytics, adelantosData, bolsaRecords] = await Promise.all([
+        getAnalyticsSummary({ vendedor: targetSellerSlug }),
+        api.get('/ventas/adelantos/ultimos'),
+        loadBolsa(),
+      ]);
       const summary = analytics?.summary || {};
-      const comprasPeriodo = Array.isArray(analytics?.comprasPeriodo) ? analytics.comprasPeriodo : [];
-      const productShareById = new Map(
-        comprasPeriodo.map((p) => [Number(p?.productoId), Number(p?.participacion ?? 1) || 1]),
-      );
-      const activeAdelantos = (Array.isArray(adelantosData) ? adelantosData : []).filter((a) =>
-        productShareById.has(Number(a?.productoId)),
-      );
-      const adelantosPen = activeAdelantos.reduce((sum, a) => {
-        const share = productShareById.get(Number(a?.productoId)) || 1;
-        const amount = Number(a?.montoAdelanto || 0);
-        return Number.isFinite(amount) ? sum + amount * share : sum;
-      }, 0);
-      const adelantosSaldoPen = activeAdelantos.reduce((sum, a) => {
-        const share = productShareById.get(Number(a?.productoId)) || 1;
-        const venta = Number(a?.montoVenta || 0);
-        const adelanto = Number(a?.montoAdelanto || 0);
-        const saldo = Math.max(0, venta - adelanto);
-        return Number.isFinite(saldo) ? sum + saldo * share : sum;
-      }, 0);
+      const conAdelantoIds = new Set((Array.isArray(adelantosData) ? adelantosData : [])
+        .filter((adelanto) => !adelanto?.completadoAt).map((adelanto) => Number(adelanto?.productoId)));
 
       setCompraBudget({
         seller: sellerLabel(targetSellerSlug),
         totalCardUsd: Number(cardsTotals.usd || 0),
         totalCardPen: Number(cardsTotals.pen || 0),
-        capitalInmovilizadoProductoPen: Number(summary?.capitalInmovilizadoProducto || 0),
-        capitalInmovilizadoEnvioPen: Number(summary?.capitalInmovilizadoEnvio || 0),
-        capitalInmovilizadoPen: Number(summary?.capitalInmovilizado || 0),
-        adelantosPen,
-        adelantosSaldoPen,
-        activeAdelantosCount: activeAdelantos.length,
-        investmentRowsCount: comprasPeriodo.length,
-        activeCount: Number(summary?.inventoryActiveUnits || 0),
+        equiposPen: Number(summary.capitalInmovilizado || 0),
+        accesoriosPen: Number(summary.capitalAccesorios || 0),
+        conAdelantoPen: (analytics?.noVendidosDelPeriodo || [])
+          .filter((producto) => conAdelantoIds.has(Number(producto?.productoId)))
+          .reduce((sum, producto) => sum + (Number(producto.capitalInmovilizado) || 0), 0),
+        bolsaActiva: bolsaRecords !== null,
+        bolsaPen: bolsaRecords === null ? 0 : totalBolsa(rows, Array.isArray(bolsaRecords) ? bolsaRecords : []),
       });
     } catch (e) {
       console.error('[GastosPanel] presupuesto comprar:', e);
@@ -899,20 +919,21 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
     await reloadAll({ includeGastos: true, useCache: false, silent: true });
   };
 
-  const onArchiveLoan = async (id) => {
-    setArchivingLoan(id);
-    setLoanArchiveError(null);
+  const onDeleteLoan = async (id) => {
+    setDeletingLoan(id);
+    setLoanDeleteError(null);
     try {
-      await onExtraDebtChanged(await archiveClientLoan(id));
+      const result = await deleteClientLoan(id);
+      if (result !== false) await onExtraDebtChanged(result);
     } catch {
-      setLoanArchiveError(id);
+      setLoanDeleteError(id);
     } finally {
-      setArchivingLoan(null);
+      setDeletingLoan(null);
     }
   };
 
   const onDeleteManualDebt = async (id) => {
-    if (!window.confirm(`¿Eliminar la deuda #${id} y todos sus pagos? Esta acción no se puede deshacer.`)) return;
+    if (!window.confirm(`¿Eliminar la deuda #${id} y todos sus pagos? Podrás restaurarla en Servicios durante 24 horas.`)) return;
     try {
       await onExtraDebtChanged(await api.del(`/gastos/deudas/${id}`));
     } catch (err) {
@@ -922,68 +943,13 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
 
   const onDeleteLinkedSale = (g) => { if (g.saleId) setReturnSaleId(g.saleId); };
 
-  const compraBudgetCalc = useMemo(() => {
-    if (!compraBudget) return null;
-    const tc = Number(compraBudgetTc);
-    const rate = Number.isFinite(tc) && tc > 0 ? tc : 3.5;
-    const thirdPartyUsd = Math.max(0, parseUsdAmountsText(compraBudgetThirdParty));
-    const manualExtrasPen = Math.max(0, parseUsdAmountsText(compraBudgetExtras));
-    const adelantosSaldoPen = Math.max(0, Number(compraBudget.adelantosSaldoPen || 0) || 0);
-    const extrasPen = manualExtrasPen + adelantosSaldoPen;
-    const extrasUsd = extrasPen / rate;
-    const advanceDiscountPen = Math.max(0, Number(compraBudget.adelantosPen || 0) || 0);
-    const advanceDiscountUsd = advanceDiscountPen / rate;
-    const investedRawPen = Number(compraBudget.capitalInmovilizadoPen || 0) || 0;
-    const investedRawUsd = investedRawPen / rate;
-    const investedOwnUsd = Math.max(0, investedRawUsd - thirdPartyUsd - advanceDiscountUsd);
-    const investedOwnPen = investedOwnUsd * rate;
-    const cashUsd = (Number(efectivoUsdCalc || 0) || 0) + ((Number(efectivoPenCalc || 0) || 0) / rate);
-    const cashPen = cashUsd * rate;
-    const totalSpentUsd =
-      (Number(compraBudget.totalCardUsd || 0) || 0) +
-      ((Number(compraBudget.totalCardPen || 0) || 0) / rate);
-    const totalSpentPen = totalSpentUsd * rate;
-    const remainingUsd = investedOwnUsd + cashUsd + extrasUsd - totalSpentUsd;
-    const remainingPen = remainingUsd * rate;
-    const fixedPct = 20;
-    const customPctRaw = Number(compraBudgetCustomPct);
-    const customPct = Number.isFinite(customPctRaw) ? customPctRaw : 0;
-    const fixedGainUsd = investedOwnUsd * (fixedPct / 100);
-    const customGainUsd = investedOwnUsd * (customPct / 100);
-    const withFixedPctUsd = investedOwnUsd + fixedGainUsd + cashUsd + extrasUsd - totalSpentUsd;
-    const withCustomPctUsd = investedOwnUsd + customGainUsd + cashUsd + extrasUsd - totalSpentUsd;
-
-    return {
-      rate,
-      thirdPartyUsd,
-      manualExtrasPen,
-      extrasPen,
-      extrasUsd,
-      adelantosSaldoPen,
-      advanceDiscountPen,
-      advanceDiscountUsd,
-      investedRawUsd,
-      investedRawPen,
-      investedOwnUsd,
-      investedOwnPen,
-      cashUsd,
-      cashPen,
-      totalSpentUsd,
-      totalSpentPen,
-      remainingUsd,
-      remainingPen,
-      fixedPct,
-      customPct,
-      fixedGainUsd,
-      customGainUsd,
-      withFixedPctUsd,
-      withCustomPctUsd,
-      withFixedPctPen: withFixedPctUsd * rate,
-      withCustomPctPen: withCustomPctUsd * rate,
-      efectivoPenUsd: (Number(efectivoPenCalc || 0) || 0) / rate,
-      efectivoUsd: Number(efectivoUsdCalc || 0) || 0,
-    };
-  }, [compraBudget, compraBudgetTc, compraBudgetThirdParty, compraBudgetExtras, compraBudgetCustomPct, efectivoPenCalc, efectivoUsdCalc]);
+  const compraBudgetCalc = useMemo(() => compraBudget?.seller ? calcularCompraBudget({
+    budget: compraBudget, tc: compraBudgetTc,
+    tercerosUsd: Math.max(0, parseUsdAmountsText(compraBudgetThirdParty)),
+    extrasPen: Math.max(0, parseUsdAmountsText(compraBudgetExtras)),
+    efectivoPen: efectivoPenCalc, efectivoUsd: efectivoUsdCalc,
+    dExtra: totalDExtra(extraDebts), prestamos: totalPrestamos(loans), pct: compraBudgetCustomPct,
+  }) : null, [compraBudget, compraBudgetTc, compraBudgetThirdParty, compraBudgetExtras, compraBudgetCustomPct, efectivoPenCalc, efectivoUsdCalc, extraDebts, loans]);
 
   return (
     <div className="grid gap-6 gastos-panel">
@@ -1227,13 +1193,13 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                                 className={`${LOAN_ACTION_CLASS} border-gray-300 text-gray-600 hover:bg-gray-100`}>
                                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4"><path d="M16.862 3.487a1.5 1.5 0 0 1 2.121 2.121l-10.02 10.02a4.5 4.5 0 0 1-1.757 1.07l-3.042.912a.75.75 0 0 1-.928-.928l.912-3.042a4.5 4.5 0 0 1 1.07-1.757l10.02-10.02Zm-2.12-.001L5.62 12.608a6 6 0 0 0-1.427 2.243l-.912 3.042a2.25 2.25 0 0 0 2.784 2.784l3.042-.912a6 6 0 0 0 2.243-1.427l9.121-9.121-6.433-6.433Z" /></svg>
                               </button>
-                              {loan && <button type="button" title="Quitar de D.Extra" aria-label="Quitar de D.Extra" disabled={archivingLoan !== null}
-                                onClick={() => onArchiveLoan(loan.loanId)} className={`${LOAN_ACTION_CLASS} border-gray-300 text-red-600 hover:bg-red-50`}>
+                              <button type="button" title="Eliminar préstamo" aria-label="Eliminar préstamo" disabled={deletingLoan !== null}
+                                onClick={() => onDeleteLoan(g.id)} className={`${LOAN_ACTION_CLASS} border-gray-300 text-red-600 hover:bg-red-50`}>
                                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4"><path d="M9 3.75A2.25 2.25 0 0 1 11.25 1.5h1.5A2.25 2.25 0 0 1 15 3.75V4.5h3.75a.75.75 0 0 1 0 1.5H5.25a.75.75 0 0 1 0-1.5H9v-.75ZM6.75 7.5h10.5l-.63 11.34a2.25 2.25 0 0 1-2.245 2.11H9.625a2.25 2.25 0 0 1-2.244-2.11L6.75 7.5Z" /></svg>
-                              </button>}
+                              </button>
                             </div>
                             {g.prestamoArchivadoAt && <span className="text-xs text-gray-500">Fuera de D.Extra</span>}
-                            {loan && loanArchiveError === loan.loanId && <p role="alert" className="mt-1 text-xs text-red-700">No se pudo quitar de D.Extra.</p>}
+                            {loanDeleteError === g.id && <p role="alert" className="mt-1 text-xs text-red-700">No se pudo eliminar el préstamo.</p>}
                           </div>
                             : isLoanReturnConcept(g.concepto) ? <span className="text-xs text-gray-500">Devolución</span>
                             : g.concepto === 'cuota_prestamo' && g.scheduledChargeId ? <span className="text-xs text-gray-500">Préstamo</span>
@@ -1653,7 +1619,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
       )}
       {showCompraBudget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
-          <div className="w-full max-w-2xl rounded-2xl bg-white shadow-xl ring-1 ring-gray-200">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-2xl bg-white shadow-xl ring-1 ring-gray-200">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
               <div>
                 <h3 className="text-lg font-semibold text-gray-900">Presupuesto para comprar</h3>
@@ -1719,37 +1685,20 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                     </label>
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
-                      <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">Gastado total</div>
-                      <div className="mt-2 text-2xl font-semibold text-gray-900">{fmtUsd(compraBudgetCalc.totalSpentUsd)}</div>
-                      <div className="mt-1 text-sm font-semibold text-gray-700">{fmtPen(compraBudgetCalc.totalSpentPen)}</div>
-                      <div className="mt-1 text-xs text-gray-500">Gasto total general</div>
-                    </div>
-                    <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
-                      <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">Invertido propio</div>
-                      <div className="mt-2 text-2xl font-semibold text-gray-900">{fmtUsd(compraBudgetCalc.investedOwnUsd)}</div>
-                      <div className="mt-1 text-sm font-semibold text-gray-700">{fmtPen(compraBudgetCalc.investedOwnPen)}</div>
-                      <div className="mt-1 text-xs text-gray-500">Capital inmovilizado</div>
-                    </div>
-                    <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
-                      <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">Efectivo</div>
-                      <div className="mt-2 text-2xl font-semibold text-gray-900">{fmtUsd(compraBudgetCalc.cashUsd)}</div>
-                      <div className="mt-1 text-sm font-semibold text-gray-700">{fmtPen(compraBudgetCalc.cashPen)}</div>
-                      <div className="mt-1 text-xs text-gray-500">USD + PEN convertido</div>
-                    </div>
-                    <div className={`rounded-xl border p-4 ${compraBudgetCalc.remainingUsd >= 0 ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50'}`}>
-                      <div className={`text-xs font-semibold uppercase tracking-wide ${compraBudgetCalc.remainingUsd >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>Resultado</div>
-                      <div className={`mt-2 text-2xl font-semibold ${compraBudgetCalc.remainingUsd >= 0 ? 'text-emerald-900' : 'text-red-900'}`}>{fmtUsd(compraBudgetCalc.remainingUsd)}</div>
-                      <div className={`mt-1 text-sm font-semibold ${compraBudgetCalc.remainingUsd >= 0 ? 'text-emerald-800' : 'text-red-800'}`}>{fmtPen(compraBudgetCalc.remainingPen)}</div>
-                      <div className={`mt-1 text-xs ${compraBudgetCalc.remainingUsd >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>Invertido + efectivo + extras - gastado</div>
-                    </div>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <MontoCompra titulo="Gastado total" monto={compraBudgetCalc.gastado} nota="Deuda de tus tarjetas" />
+                    <MontoCompra titulo="Invertido propio" monto={compraBudgetCalc.invertido}
+                      nota={`Equipos ${fmtPen(compraBudgetCalc.equipos.pen)} + accesorios ${fmtPen(compraBudgetCalc.accesorios.pen)}`} />
+                    <MontoCompra titulo="Efectivo" monto={compraBudgetCalc.efectivo} nota="USD + PEN convertido" />
+                    <MontoCompra titulo="D.Extra" monto={compraBudgetCalc.dExtra} nota="Lo que te falta cobrar" />
+                    {compraBudget.bolsaActiva && <MontoCompra titulo="Bolsa" monto={compraBudgetCalc.bolsa} nota="Lo invertido desde enero 2026" />}
+                    <MontoCompra titulo="Resultado" monto={compraBudgetCalc.resultado} tono={compraBudgetCalc.resultado.usd >= 0 ? 'bien' : 'mal'}
+                      nota={`Invertido + efectivo + D.Extra${compraBudget.bolsaActiva ? ' + Bolsa' : ''} + extras - gastado`} />
                   </div>
 
-                  {(compraBudgetCalc.advanceDiscountPen > 0 || compraBudgetCalc.adelantosSaldoPen > 0) && (
+                  {compraBudgetCalc.conAdelanto.pen > 0 && (
                     <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
-                      Adelantos descontados del invertido: {fmtPen(compraBudgetCalc.advanceDiscountPen)}.
-                      {' '}Saldo pendiente sumado a extras: {fmtPen(compraBudgetCalc.adelantosSaldoPen)}.
+                      Equipos con adelanto fuera del invertido: {fmtPen(compraBudgetCalc.conAdelanto.pen)}. Ya están vendidos: lo que falta cobrar está en D.Extra.
                     </div>
                   )}
 
@@ -1767,9 +1716,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                     <div className="mt-4 grid gap-3 md:grid-cols-2">
                       <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
                         <div className="text-sm font-semibold text-emerald-900">Total con 20%</div>
-                        <div className="mt-2 text-2xl font-semibold text-emerald-950">{fmtUsd(compraBudgetCalc.withFixedPctUsd)}</div>
-                        <div className="mt-1 text-sm text-emerald-800">{fmtPen(compraBudgetCalc.withFixedPctPen)}</div>
-                        <div className="mt-2 text-xs text-emerald-700">Solo suma 20% del invertido propio. Efectivo y extras quedan fijos.</div>
+                        <TotalCompra datos={compraBudgetCalc.con20} prestamos={compraBudgetCalc.prestamos} pct={20} />
                       </div>
                       <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
                         <label className="text-sm font-semibold text-gray-900">
@@ -1782,9 +1729,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                             className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
                           />
                         </label>
-                        <div className="mt-3 text-2xl font-semibold text-gray-950">{fmtUsd(compraBudgetCalc.withCustomPctUsd)}</div>
-                        <div className="mt-1 text-sm text-gray-700">{fmtPen(compraBudgetCalc.withCustomPctPen)}</div>
-                        <div className="mt-2 text-xs text-gray-500">Solo suma el porcentaje del invertido propio. Efectivo y extras quedan fijos.</div>
+                        <TotalCompra datos={compraBudgetCalc.conPct} prestamos={compraBudgetCalc.prestamos} pct={compraBudgetCustomPct || 0} />
                       </div>
                     </div>
                   )}

@@ -2,12 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Line } from 'react-chartjs-2';
 import './chartSetup';
 import ChartShell from './ChartShell';
+import { COLORES, periodoLegible } from './guia';
 import useProfitData from './useProfitData';
 import { formatCurrency, formatPercent } from './format';
 import { getProfitSeries } from '../../services/analytics';
 
 const GROUPS = [
-  { id: 'day', label: 'Dia' },
+  { id: 'day', label: 'Día' },
   { id: 'month', label: 'Mes' },
   { id: 'year', label: 'Año' },
 ];
@@ -95,7 +96,7 @@ export default function ProfitTimeSeries({ from, to, filters }) {
   });
   const rows = useMemo(() => (Array.isArray(data?.rows) ? data.rows : []), [data]);
   const displayRows = rows;
-  const labels = useMemo(() => displayRows.map((r) => r.period), [displayRows]);
+  const labels = useMemo(() => displayRows.map((r) => periodoLegible(r.period)), [displayRows]);
   const profits = useMemo(() => displayRows.map((r) => r.profit), [displayRows]);
 
   const chartData = useMemo(
@@ -105,8 +106,8 @@ export default function ProfitTimeSeries({ from, to, filters }) {
         {
           label: 'Ganancia',
           data: profits,
-          borderColor: '#2563eb',
-          backgroundColor: 'rgba(37, 99, 235, 0.15)',
+          borderColor: COLORES.ganancia,
+          backgroundColor: COLORES.ganancia,
           tension: 0.3,
           pointRadius: 3,
         },
@@ -133,7 +134,7 @@ export default function ProfitTimeSeries({ from, to, filters }) {
                 `Ingresos: ${formatCurrency(row.income)}`,
                 `Costos: ${formatCurrency(row.cost)}`,
                 `Ganancia: ${formatCurrency(row.profit)}`,
-                `Utilidad: ${formatPercent(util)}`,
+                `Margen: ${formatPercent(util)}`,
                 `Markup: ${formatPercent(mark)}`,
               ];
             },
@@ -153,7 +154,7 @@ export default function ProfitTimeSeries({ from, to, filters }) {
 
   return (
     <ChartShell
-      title="Ganancia en el tiempo"
+      title="Ganancia bruta en el tiempo"
       loading={loading}
       error={error}
       empty={!loading && !error && displayRows.length === 0}

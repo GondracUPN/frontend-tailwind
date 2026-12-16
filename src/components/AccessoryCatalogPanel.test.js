@@ -141,3 +141,19 @@ test('refresca el retiro recibido del catálogo sin recargar Servicios', async (
     expect(api.post).not.toHaveBeenCalled();
   } finally { jest.useRealTimers(); }
 });
+
+test('con el diálogo cerrado precarga una vez y no sondea el catálogo', async () => {
+  jest.useFakeTimers();
+  try {
+    const view = renderComponent(<AccessoryCatalogPanel open={false} />);
+    act(() => { jest.advanceTimersByTime(10000); });
+    expect(api.get).toHaveBeenCalledTimes(1);
+    view.rerender(<AccessoryCatalogPanel open />);
+    expect(api.get).toHaveBeenCalledTimes(1);
+    act(() => { jest.advanceTimersByTime(2000); });
+    expect(api.get).toHaveBeenCalledTimes(2);
+    view.rerender(<AccessoryCatalogPanel open={false} />);
+    act(() => { jest.advanceTimersByTime(10000); });
+    expect(api.get).toHaveBeenCalledTimes(2);
+  } finally { jest.useRealTimers(); }
+});

@@ -11,7 +11,12 @@ const validAmount = (value) => {
 };
 const ownerQuery = (ownerUserId) => (ownerUserId ? `?userId=${ownerUserId}` : '');
 
-export const archiveClientLoan = (id) => api.patch(`/gastos/prestamos-cliente/${id}/archivar`, {});
+const archiveClientLoan = (id) => api.patch(`/gastos/prestamos-cliente/${id}/archivar`, {});
+/** Pide confirmación y envía el préstamo a la papelera de Servicios. Devuelve false si se cancela. */
+export const deleteClientLoan = async (id) => {
+  if (!window.confirm('¿Eliminar este préstamo y sus devoluciones? El saldo de la cuenta se ajustará. Podrás restaurarlo en Servicios durante 24 horas.')) return false;
+  return api.del(`/gastos/prestamos-cliente/${id}`);
+};
 
 // Dinero que el usuario presta a alguien: sale del saldo del banco elegido.
 export function NuevoPrestamoForm({ ownerUserId, onCancel, onSaved }) {
@@ -118,7 +123,7 @@ export function DetallePrestamo({ debt, onChanged }) {
     setError('');
     try {
       const updated = await action();
-      await onChanged?.(updated);
+      if (updated !== false) await onChanged?.(updated);
     } catch (err) {
       setError(err?.message || fallback);
     } finally {
@@ -141,12 +146,19 @@ export function DetallePrestamo({ debt, onChanged }) {
     </ul>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
-      <p className="text-xs text-slate-500">El préstamo y sus movimientos seguirán en Gastos.</p>
+      <p className="text-xs text-slate-500">Al quitarlo de D.Extra, el préstamo sigue en Gastos.</p>
+      <div className="flex flex-wrap gap-2">
       <button type="button" disabled={saving} onClick={() => run(
         () => archiveClientLoan(debt.loanId), 'No se pudo quitar el préstamo de D.Extra.',
       )} className="rounded border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
         Quitar de D.Extra
       </button>
+      <button type="button" disabled={saving} onClick={() => run(
+        () => deleteClientLoan(debt.loanId), 'No se pudo eliminar el préstamo.',
+      )} className="rounded border border-red-300 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60">
+        Eliminar préstamo
+      </button>
+      </div>
     </div>
   </div>;
 }

@@ -127,7 +127,6 @@ const EMPTY_FORM = {
   monedaCompra: 'USD',
   costoEnvioAccesorio: '',
   modelosCompatibles: [],
-  exigirCompleta: false,
 };
 
 const text = (value) => String(value ?? '').trim();
@@ -448,6 +447,8 @@ export default function Inventario({ setVista }) {
   const [fusionando, setFusionando] = useState(null);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const savedEditorForm = useRef(EMPTY_FORM);
+  const editorFormElement = useRef(null);
   const [photoData, setPhotoData] = useState('');
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState(null);
@@ -626,7 +627,9 @@ export default function Inventario({ setVista }) {
     const lots = entry.producto?.__lots;
     const selected = lots?.length ? (entries.find((item) => item.producto.id === entry.producto.id) || entry) : entry;
     setEditing({ ...selected, lotOptions: lots });
-    setForm(toForm(selected));
+    const initialForm = toForm(selected);
+    savedEditorForm.current = initialForm;
+    setForm(initialForm);
     setPhotoData('');
     setNotice('');
     setDragActive(false);
@@ -864,15 +867,26 @@ export default function Inventario({ setVista }) {
       setOcrError('La imagen temporal no puede superar 8 MB.');
       return;
     }
+    const ticket = ocrSessionRef.current.begin();
+    setOcrLoading(true);
+    setOcrError('');
+    setOcrCandidates(EMPTY_OCR);
+    setOcrNotice('');
     const reader = new FileReader();
+    const onReadError = () => {
+      if (!ticket.isCurrent()) return;
+      setOcrLoading(false);
+      setOcrError('No se pudo leer la imagen temporal.');
+    };
+    reader.onerror = onReadError;
     reader.onload = () => {
-      setScanImageData(String(reader.result || ''));
+      if (!ticket.isCurrent()) return;
+      const image = String(reader.result || '');
+      if (!image) return onReadError();
+      setScanImageData(image);
       setScanImageName(file.name || 'Imagen temporal');
-      setReviewOpen(true);
       setPhotoZoom(1);
-      setOcrError('');
-      setOcrCandidates(EMPTY_OCR);
-      setOcrNotice('');
+      void scanIdentifiers({ image, ticket });
     };
     reader.readAsDataURL(file);
   };
@@ -884,6 +898,8 @@ export default function Inventario({ setVista }) {
   };
 
   const clearScanImage = () => {
+    ocrSessionRef.current.cancel();
+    setOcrLoading(false);
     setScanImageData('');
     setScanImageName('');
     setReviewOpen(false);
@@ -893,30 +909,29 @@ export default function Inventario({ setVista }) {
     setOcrNotice('');
   };
 
-  // Cambiar de producto, de imagen o cerrar la ficha aborta la lectura en curso: su respuesta no puede
-  // rellenar otra imagen ni otro producto.
+  // Al salir de la ficha, invalida tanto la lectura del archivo como la respuesta del OCR.
   const editingProductId = editing?.producto?.id;
-  useEffect(() => () => ocrSessionRef.current?.cancel(), [editingProductId, scanImageData]);
+  useEffect(() => () => ocrSessionRef.current?.cancel(), [editingProductId]);
 
-  const scanIdentifiers = async (crop = null) => {
-    if (!scanImageData) {
+  const scanIdentifiers = async ({ image = scanImageData, crop = null, ticket = null } = {}) => {
+    if (!image) {
       setOcrError('Primero selecciona o arrastra la imagen temporal del SN/IMEI.');
       return;
     }
-    const ticket = ocrSessionRef.current.begin();
+    const request = ticket ?? ocrSessionRef.current.begin();
     const reglas = editing?.reglas;
     setReviewOpen(true);
     setOcrLoading(true);
     setOcrError('');
     setOcrNotice('');
     try {
-      const mimeType = scanImageData.match(/^data:([^;]+);base64,/)?.[1] || 'image/jpeg';
+      const mimeType = image.match(/^data:([^;]+);base64,/)?.[1] || 'image/jpeg';
       const result = await api.post(
         '/ocr/vision',
-        { imageBase64: scanImageData, mimeType, requestToken: ticket.token, ...(crop ? { crop } : {}) },
-        { signal: ticket.signal, timeoutMs: OCR_REQUEST_TIMEOUT_MS },
+        { imageBase64: image, mimeType, requestToken: request.token, ...(crop ? { crop } : {}) },
+        { signal: request.signal, timeoutMs: OCR_REQUEST_TIMEOUT_MS },
       );
-      if (!ticket.isCurrent(result)) return;
+      if (!request.isCurrent(result)) return;
       const parsed = parseSnImeiIds(result);
       setOcrCandidates(parsed);
       // Solo se completan campos aplicables al modelo (entry.reglas) y vacíos; lo ya escrito se conserva.
@@ -929,16 +944,16 @@ export default function Inventario({ setVista }) {
           : 'No se detectaron SN o IMEI claros. Selecciona la zona de la etiqueta en la lupa o corrige los campos manualmente.');
       }
     } catch (err) {
-      if (!ticket.isCurrent()) return;
+      if (!request.isCurrent()) return;
       setOcrError(err?.message || 'No se pudo analizar la foto.');
     } finally {
-      if (ticket.isCurrent()) setOcrLoading(false);
+      if (request.isCurrent()) setOcrLoading(false);
     }
   };
 
   const save = async (event) => {
     event.preventDefault();
-    if (!editing?.producto?.id) return;
+    if (!editing?.producto?.id || saving) return;
     const productoNuevo = isNewProduct(editing.producto);
     if (!productoNuevo && form.tieneGarantia && !form.tipoGarantia) {
       setNotice('Selecciona si la garantía es limitada o AppleCare.');
@@ -980,7 +995,6 @@ export default function Inventario({ setVista }) {
         serial: fieldVisible(editing.reglas, 'serial') ? (text(form.serial) || null) : undefined,
         imei: fieldVisible(editing.reglas, 'imei') ? (text(form.imei) || null) : undefined,
         imei2: fieldVisible(editing.reglas, 'imei2') ? (text(form.imei2) || null) : undefined,
-        exigirCompleta: Boolean(form.exigirCompleta) || undefined,
         accesorios: normalizeIncludedAccessories(editing.producto.tipo, form.accesorios, editing.producto.detalle?.modelo, editing.producto.estado),
         observaciones: text(form.observaciones) || null,
         fotosTomadas: Boolean(form.fotosTomadas),
@@ -1030,6 +1044,7 @@ export default function Inventario({ setVista }) {
       let ficha = await api.patch(`/inventario/${id}`, payload);
       if (photoData) ficha = await api.post(`/inventario/${id}/foto`, { dataUrl: photoData });
       replaceFicha(id, ficha, updatedProduct);
+      savedEditorForm.current = form;
       if (Array.isArray(ficha?.avisos) && ficha.avisos.length) {
         // Avisos de revisión (valores legados, posible reingreso): se muestran antes de cerrar.
         setNotice(`Guardado con avisos: ${ficha.avisos.join(' ')}`);
@@ -1044,6 +1059,15 @@ export default function Inventario({ setVista }) {
     } finally {
       setSaving(false);
     }
+  };
+
+  const closeEditor = () => {
+    if (saving) return;
+    if (photoData || JSON.stringify(form) !== JSON.stringify(savedEditorForm.current)) {
+      editorFormElement.current?.requestSubmit();
+      return;
+    }
+    setEditing(null);
   };
 
   const removePhoto = async () => {
@@ -1419,7 +1443,7 @@ export default function Inventario({ setVista }) {
         </section>
 
         {(filter === 'accesorios' || accessoryCatalogReady) && sesionFinanciera().esAdmin && <AccessoryCatalogModal open={accessoryCatalogOpen} revision={entries} editorHostRef={accessoryCatalogEditorHost} editorOpen={Boolean(editing)} onClose={() => {
-          if (editing) { if (!saving) setEditing(null); }
+          if (editing) closeEditor();
           else setAccessoryCatalogOpen(false);
         }} onEdit={async (id) => {
           try {
@@ -1646,14 +1670,14 @@ export default function Inventario({ setVista }) {
       )}
 
       {editing && renderInventoryEditor(
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/55 p-0 backdrop-blur-sm sm:p-4 lg:p-6" role="dialog" aria-modal="true" aria-label="Completar ficha de inventario" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setEditing(null); }}>
-          <form onSubmit={save} className="h-[100dvh] w-full max-w-5xl overflow-y-auto bg-white shadow-2xl sm:h-auto sm:max-h-[96vh] sm:rounded-2xl">
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/55 p-0 backdrop-blur-sm sm:p-4 lg:p-6" role="dialog" aria-modal="true" aria-label="Completar ficha de inventario" onMouseDown={(event) => { if (event.target === event.currentTarget) closeEditor(); }}>
+          <form ref={editorFormElement} onSubmit={save} className="h-[100dvh] w-full max-w-5xl overflow-y-auto bg-white shadow-2xl sm:h-auto sm:max-h-[96vh] sm:rounded-2xl">
             <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:px-5 sm:py-4">
               <div>
                 <div className="text-xs font-medium text-slate-500">{String(editing.producto.tipo || '').toLowerCase() === 'accesorios' ? 'ACC' : 'MS'}-{String(editing.producto.tipo || '').toLowerCase() === 'accesorios' ? (editing.producto.codigoInventario || editing.producto.id) : editing.producto.id}</div>
                 <h2 className="line-clamp-2 text-base font-semibold text-slate-950 sm:text-lg">{buildNombre(editing.producto)}</h2>
               </div>
-              <button type="button" disabled={saving} onClick={() => setEditing(null)} className="flex h-10 w-10 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100"><FiX /></button>
+              <button type="button" disabled={saving} onClick={closeEditor} aria-label="Cerrar ficha" className="flex h-10 w-10 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100"><FiX /></button>
             </div>
 
             <div className="grid gap-5 p-4 sm:p-5 lg:grid-cols-[0.9fr_1.4fr] lg:gap-6">
@@ -1673,7 +1697,12 @@ export default function Inventario({ setVista }) {
                   <label className="block text-sm font-medium">Lote que se edita
                     <select aria-label="Lote que se edita" value={editing.producto.id} onChange={(event) => {
                       const selected = entries.find((item) => item.producto.id === Number(event.target.value));
-                      if (selected) { setEditing({ ...selected, lotOptions: editing.lotOptions }); setForm(toForm(selected)); }
+                      if (selected) {
+                        const initialForm = toForm(selected);
+                        savedEditorForm.current = initialForm;
+                        setEditing({ ...selected, lotOptions: editing.lotOptions });
+                        setForm(initialForm);
+                      }
                     }} className="mt-1 w-full rounded-xl border p-3">
                       {(editing.lotOptions || [editing.producto]).map((lot) => <option key={lot.id} value={lot.id}>Lote {lot.id} · {lot.stockInicial} compradas · {lot.stockActual} disponibles</option>)}
                     </select>
@@ -1808,11 +1837,14 @@ export default function Inventario({ setVista }) {
                     <FiSearch className="h-6 w-6 text-violet-600" />
                     <span className="mt-2 text-sm font-semibold text-slate-800">{scanImageData ? 'Reemplazar imagen del escáner' : 'Arrastra la imagen del SN/IMEI'}</span>
                     <span className="mt-1 max-w-xs truncate text-xs text-slate-500">{scanImageName || 'o pulsa para seleccionar una imagen temporal'}</span>
-                    <input aria-label="Imagen temporal para escanear" type="file" accept="image/*" onChange={(event) => handleScanFile(event.target.files?.[0])} className="sr-only" />
+                    <input aria-label="Imagen temporal para escanear" type="file" accept="image/*" onChange={(event) => {
+                      handleScanFile(event.target.files?.[0]);
+                      event.target.value = '';
+                    }} className="sr-only" />
                   </label>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button type="button" onClick={() => scanIdentifiers()} disabled={!scanImageData || ocrLoading} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">
-                      <FiSearch /> {ocrLoading ? 'Analizando...' : 'Detectar SN / IMEI'}
+                      <FiSearch /> {ocrLoading ? 'Analizando...' : 'Volver a detectar SN / IMEI'}
                     </button>
                     {scanImageData && <button type="button" onClick={() => setReviewOpen((current) => !current)} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"><FiZoomIn /> {reviewOpen ? 'Ocultar lupa' : 'Revisar con lupa'}</button>}
                     {scanImageData && <button type="button" onClick={clearScanImage} className="inline-flex items-center gap-2 rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"><FiTrash2 /> Quitar imagen temporal</button>}
@@ -1846,7 +1878,7 @@ export default function Inventario({ setVista }) {
                           imgClassName="block h-auto w-full"
                           style={{ width: `${photoZoom * 100}%`, maxWidth: 'none' }}
                           disabled={ocrLoading}
-                          onCrop={(crop) => scanIdentifiers(crop)}
+                          onCrop={(crop) => scanIdentifiers({ crop })}
                         />
                       </div>
                     </div>
@@ -1920,7 +1952,7 @@ export default function Inventario({ setVista }) {
               <button type="button" onClick={copyProductData} className="col-span-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-100 sm:col-span-1">
                 {copied ? <><FiCheck /> Copiado</> : <><FiCopy /> Copiar datos</>}
               </button>
-              <button type="button" disabled={saving} onClick={() => setEditing(null)} className="min-h-11 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50">Cancelar</button>
+              <button type="button" disabled={saving} onClick={closeEditor} className="min-h-11 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50">Cerrar</button>
               <button type="submit" disabled={saving} className="inline-flex min-h-11 min-w-36 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60">{saving ? <><FiRefreshCw className="animate-spin" /> Guardando...</> : <><FiCheck /> Guardar ficha</>}</button>
             </div>
           </form>
@@ -2095,12 +2127,6 @@ export function IdentificacionFields({ reglas, ficha, form, setForm, productoNue
         <div className="sm:col-span-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           Valores guardados que no aplican a este modelo (se conservan para revisión): {legacyHidden.map((key) => `${FIELD_LABELS[key]}: ${ficha[key]}`).join(' · ')}
         </div>
-      )}
-      {reglas && reglas.tipo && (
-        <label className="sm:col-span-2 flex items-center gap-2 text-xs font-medium text-slate-600">
-          <input type="checkbox" checked={Boolean(form.exigirCompleta)} onChange={(e) => setForm({ ...form, exigirCompleta: e.target.checked })} className="h-4 w-4" />
-          Guardar como ficha completa (exige los campos marcados con *). Sin marcar se guarda como borrador.
-        </label>
       )}
     </>
   );

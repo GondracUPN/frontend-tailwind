@@ -80,7 +80,7 @@ test('registra y anula devoluciones de un préstamo sin tocar el cobro de ventas
   fireEvent.click(screen.getByRole('button', { name: 'Ver pagos y detalles' }));
   fireEvent.click(screen.getByRole('button', { name: /Anular devolución de S\/ 50.00/ }));
   await waitFor(() => expect(api.del).toHaveBeenCalledWith('/gastos/prestamos-cliente/devoluciones/41'));
-  expect(screen.queryByRole('button', { name: 'Eliminar préstamo' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Eliminar préstamo' })).toBeInTheDocument();
 });
 
 test('permite cobrar el saldo en efectivo de una venta con un pago directo previo', async () => {
@@ -161,6 +161,23 @@ test('permite quitar de D.Extra un préstamo con devoluciones sin solicitar su e
   await waitFor(() => expect(onLoansChanged).toHaveBeenCalledWith(updated));
   expect(api.patch).toHaveBeenCalledWith('/gastos/prestamos-cliente/40/archivar', {});
   expect(api.del).not.toHaveBeenCalled();
+});
+
+test('elimina un préstamo desde D.Extra solo tras confirmar', async () => {
+  const onLoansChanged = jest.fn();
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  api.del.mockReset();
+  api.del.mockResolvedValue({ ok: true });
+  render(<DExtraPanel debts={[loanDebt]} onClose={jest.fn()} onLoansChanged={onLoansChanged} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Ver pagos y detalles' }));
+  const remove = screen.getByRole('button', { name: 'Eliminar préstamo' });
+  fireEvent.click(remove);
+  await waitFor(() => expect(remove).toBeEnabled());
+  expect(api.del).not.toHaveBeenCalled();
+  fireEvent.click(remove);
+  await waitFor(() => expect(onLoansChanged).toHaveBeenCalledWith({ ok: true }));
+  expect(api.del).toHaveBeenCalledWith('/gastos/prestamos-cliente/40');
+  confirm.mockRestore();
 });
 
 describe('corrección de deudas manuales', () => {

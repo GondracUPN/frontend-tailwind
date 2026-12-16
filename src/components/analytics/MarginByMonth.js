@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Line } from 'react-chartjs-2';
 import './chartSetup';
 import ChartShell from './ChartShell';
+import { COLORES, periodoLegible } from './guia';
 import useProfitData from './useProfitData';
 import { formatCurrency, formatPercent } from './format';
 
@@ -11,7 +12,7 @@ export default function MarginByMonth({ from, to, filters }) {
 
   const rows = useMemo(() => (Array.isArray(data?.rows) ? data.rows : []), [data]);
   const displayRows = rows;
-  const labels = useMemo(() => displayRows.map((r) => r.period), [displayRows]);
+  const labels = useMemo(() => displayRows.map((r) => periodoLegible(r.period)), [displayRows]);
   const utilidad = useMemo(
     () => displayRows.map((r) => (r.income > 0 ? (r.profit / r.income) * 100 : 0)),
     [displayRows],
@@ -26,18 +27,18 @@ export default function MarginByMonth({ from, to, filters }) {
       labels,
       datasets: [
         {
-          label: 'Utilidad',
+          label: 'Margen',
           data: utilidad,
-          borderColor: '#f59e0b',
-          backgroundColor: 'rgba(245, 158, 11, 0.2)',
+          borderColor: COLORES.compras,
+          backgroundColor: COLORES.compras,
           tension: 0.3,
           pointRadius: 3,
         },
         {
           label: 'Markup',
           data: markup,
-          borderColor: '#10b981',
-          backgroundColor: 'rgba(16, 185, 129, 0.2)',
+          borderColor: COLORES.ventas,
+          backgroundColor: COLORES.ventas,
           tension: 0.3,
           pointRadius: 3,
         },
@@ -51,7 +52,7 @@ export default function MarginByMonth({ from, to, filters }) {
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
-        legend: { display: false },
+        legend: { display: true, position: 'bottom' },
         tooltip: {
           callbacks: {
             title: (items) => items[0]?.label || '',
@@ -64,7 +65,7 @@ export default function MarginByMonth({ from, to, filters }) {
                 `Ingresos: ${formatCurrency(row.income)}`,
                 `Costos: ${formatCurrency(row.cost)}`,
                 `Ganancia: ${formatCurrency(row.profit)}`,
-                `Utilidad: ${formatPercent(util)}`,
+                `Margen: ${formatPercent(util)}`,
                 `Markup: ${formatPercent(mark)}`,
               ];
             },
@@ -85,7 +86,7 @@ export default function MarginByMonth({ from, to, filters }) {
 
   return (
     <ChartShell
-      title="Margenes de ganancia por mes"
+      title="Margen y markup por mes"
       loading={loading}
       error={error}
       empty={!loading && !error && displayRows.length === 0}

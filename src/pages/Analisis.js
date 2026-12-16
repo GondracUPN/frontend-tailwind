@@ -7,11 +7,13 @@ import IncomeCostProfitChart from '../components/analytics/IncomeCostProfitChart
 import MarginByMonth from '../components/analytics/MarginByMonth';
 import ProfitComparison from '../components/analytics/ProfitComparison';
 import FinancialDashboard from '../components/analytics/FinancialDashboard';
+import RegimenesSunat from '../components/analytics/RegimenesSunat';
 import FinanzasPanel from '../components/finanzas/FinanzasPanel';
 import ProductAnalysisPanel from '../components/analytics/ProductAnalysisPanel';
 import { getAnalyticsSummary, getSunatExchangeRate, invalidateAnalyticsCache } from '../services/analytics';
 
 import { TC_FIJO } from '../utils/tipoCambio';
+import { BarraParte, COLORES, Glosario, periodoLegible } from '../components/analytics/guia';
 
 const PRODUCT_ANALYSIS_TYPE_LABELS = {
  macbook: 'MacBook',
@@ -95,54 +97,34 @@ function Percent({ v }) {
 
 
 
-function Bar({ label, value, max, subValue = null, totalBase = null }) {
- const total = Number(value || 0);
- const activeRaw = subValue == null ? null : Number(subValue || 0);
- const active = activeRaw == null ? null : Math.max(0, Math.min(total, activeRaw));
- const baseTotal = Number(totalBase || 0) > 0 ? Number(totalBase) : Number(max || 0);
- const pct = baseTotal ? Math.min(100, Math.round((total / baseTotal) * 100)) : 0;
- const activePctOnBought = (active != null && total > 0) ? Math.min(100, Math.round((active / total) * 100)) : 0;
- const subPct = active != null ? Math.round((pct * activePctOnBought) / 100) : 0;
- return (
- <div className="mb-4 rounded-xl border border-slate-200/80 bg-white/80 px-3 py-2">
- <div className="flex items-start justify-between gap-3 mb-2">
- <div className="text-sm font-medium text-slate-700">{label}</div>
- <div className="flex items-center gap-2 shrink-0">
- <span className="inline-flex items-center rounded-full bg-blue-100 text-blue-700 px-2 py-0.5 text-[11px] font-semibold">
- T: {total}
- </span>
- {active != null && (
- <span className="inline-flex items-center rounded-full bg-sky-100 text-sky-700 px-2 py-0.5 text-[11px] font-semibold">
- A: {active}
- </span>
- )}
- </div>
- </div>
- <div className="h-3 rounded-full bg-emerald-50 border border-emerald-100 relative overflow-hidden">
- <div
- className="h-3 rounded-full bg-gradient-to-r from-teal-500 to-emerald-600 transition-all duration-500"
- style={{ width: `${pct}%` }}
- />
- {active != null && (
- <div
- className="h-3 rounded-full absolute left-0 top-0 bg-gradient-to-r from-emerald-200 to-teal-200 transition-all duration-500"
- style={{ width: `${subPct}%` }}
- />
- )}
- </div>
- <div className="mt-1.5 flex justify-between text-[11px] text-slate-500">
- <span>Total: {pct}%</span>
- {active != null ? <span>Activo: {activePctOnBought}%</span> : <span>&nbsp;</span>}
- </div>
- </div>
- );
+function Bar({ label, value, subValue = 0, totalBase = 0, textoTotal = 'sin vender', textoActivo = 'listos para vender' }) {
+  const total = Number(value || 0);
+  const activos = Math.max(0, Math.min(total, Number(subValue || 0)));
+  const base = Number(totalBase || 0);
+  const ancho = (n) => `${base > 0 ? Math.min(100, (n / base) * 100) : 0}%`;
+  const num = (n) => Number(n).toLocaleString('es-PE', { maximumFractionDigits: 2 });
+  return (
+    <div className="mb-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+        <span className="font-medium text-slate-800">{label}</span>
+        <span className="text-slate-600"><strong className="text-slate-950">{num(total)}</strong> {textoTotal} · <strong className="text-slate-950">{num(activos)}</strong> {textoActivo}</span>
+      </div>
+      <div className="mt-1.5 flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-slate-100">
+        <span style={{ width: ancho(activos), backgroundColor: COLORES.ventas }} />
+        <span style={{ width: ancho(total - activos), backgroundColor: '#b7cfec' }} />
+      </div>
+    </div>
+  );
 }
 
-
-
-
-
-
+const TABS_ANALISIS = [
+  { id: 'resumen', nombre: 'Resumen', guia: '¿Va bien el negocio? Aquí tienes la respuesta corta.', terminos: ['ganancia', 'margen', 'inmovilizado', 'rotacion'] },
+  { id: 'economico', nombre: 'Dinero y stock', guia: 'Dónde está el dinero que pusiste y qué productos siguen sin venderse.', terminos: ['inmovilizado', 'recuperado', 'margen', 'markup', 'rotacion', 'mediana'] },
+  { id: 'ganancias', nombre: 'Cuánto ganamos', guia: 'Cuánto ganaste y qué productos te dejan más.', terminos: ['ganancia', 'margen', 'markup', 'rotacion'] },
+  { id: 'finanzas', nombre: 'Cobros y caja', guia: 'Cuánto dinero entró de verdad, cuánto salió y quién te debe.', terminos: ['ganancia', 'caja', 'inmovilizado', 'margen'] },
+  { id: 'productos', nombre: 'Precios por modelo', guia: 'A cuánto se vende cada modelo y cuánto pagar como máximo para ganar.', terminos: ['rotacion', 'markup', 'mediana'] },
+  { id: 'sunat', nombre: 'SUNAT', guia: 'Cuánto pagarías de impuestos en cada régimen y cuánto de lo que compraste está declarado.', terminos: ['dec', 'caja'] },
+];
 
 export default function Analisis({ setVista, analisisBack = 'home' }) {
 
@@ -451,6 +433,10 @@ const buildTrendStats = (series = []) => {
  // Filtros: mes/anio (aplica al cambiar), vendedor y producto
  const [dateMode, setDateMode] = useState('month');
  const [appliedDates, setAppliedDates] = useState({ from: '', to: '' });
+ const [yearDraft, setYearDraft] = useState(() => String(new Date().getFullYear()));
+ useEffect(() => {
+ if (dateMode === 'year' && appliedDates.from) setYearDraft(appliedDates.from);
+ }, [dateMode, appliedDates.from]);
  const [sellerFilter, setSellerFilter] = useState('');
  const [compareMode, setCompareMode] = useState('month');
 
@@ -562,6 +548,12 @@ const [isStale, setIsStale] = useState(false);
 
 
 
+ // Vista sencilla por defecto; "Completo" agrega las tablas y filtros avanzados.
+ const [detalle, setDetalle] = useState(() => { try { return localStorage.getItem('analisis:detalle') === '1'; } catch { return false; } });
+ const cambiarDetalle = (valor) => {
+ setDetalle(valor);
+ try { localStorage.setItem('analisis:detalle', valor ? '1' : '0'); } catch { /* sin almacenamiento */ }
+ };
  const [tab, setTab] = useState('resumen'); // 'resumen' | 'economico' | 'sunat' | 'productos' | 'ganancias' | 'pedido'
 
 
@@ -920,7 +912,7 @@ const renderCurvaChart = (costSeries, saleSeries) => {
  );
  const buildSummaryQuery = useCallback(({ fromDate = '', toDate = '' } = {}) => {
  const q = new URLSearchParams();
- q.set('refresh', 'true');
+ // Sin refresh: el backend sirve su caché y la invalida al haber escrituras.
  if (fromDate) {
  q.set('fromVenta', fromDate);
  q.set('fromCompra', fromDate);
@@ -932,18 +924,7 @@ const renderCurvaChart = (costSeries, saleSeries) => {
  if (sellerFilter) q.set('vendedor', sellerFilter);
  return q;
  }, [sellerFilter]);
- const loadYearly = useCallback(async () => {
- setYearlyError('');
- try {
- const fromYear = yearStart(yearKey);
- const toYear = yearEnd(yearKey);
- const q = buildSummaryQuery({ fromDate: fromYear, toDate: toYear });
- const res = await getAnalyticsSummary(Object.fromEntries(q.entries()));
- setYearlyData(res);
- } catch (e) {
- setYearlyError(e.message || 'Error');
- }
- }, [buildSummaryQuery, yearKey]);
+
 
  const loadSunatFx = useCallback(async () => {
  setSunatFxError('');
@@ -1100,7 +1081,14 @@ const renderCurvaChart = (costSeries, saleSeries) => {
  };
  }, [load]);
 
+ // El historial completo solo alimenta "Ventas y margen por mes/año" (Económico en Todo o Año).
+ const needsSalesHistory = detalle && tab === 'economico' && ((!appliedDates.from && !appliedDates.to) || dateMode === 'year');
+ const salesHistoryKeyRef = useRef('');
  useEffect(() => {
+ if (!needsSalesHistory) return undefined;
+ const key = `${sellerFilter}|${historyRefreshKey}`;
+ if (salesHistoryKeyRef.current === key) return undefined;
+ salesHistoryKeyRef.current = key;
  let alive = true;
  setSalesHistoryError('');
  setSalesHistoryData(null);
@@ -1110,15 +1098,13 @@ const renderCurvaChart = (costSeries, saleSeries) => {
  })
  .catch((e) => {
  if (alive) setSalesHistoryError(e?.message || 'No se pudo cargar el historial de ventas.');
+ salesHistoryKeyRef.current = '';
  });
- return () => { alive = false; };
- }, [sellerFilter, historyRefreshKey]);
+ // Si se desmonta o cambia la clave antes de responder, permitir reintentar.
+ return () => { if (alive) salesHistoryKeyRef.current = ''; alive = false; };
+ }, [sellerFilter, historyRefreshKey, needsSalesHistory]);
 
- useEffect(() => {
- if (tab !== 'ganancias') return;
- if (dateMode === 'year') return;
- loadYearly();
- }, [dateMode, loadYearly, tab]);
+ // El resumen anual solo se usa en modo Año, y allí ya lo carga `load`.
 
 
 
@@ -1131,20 +1117,6 @@ const renderCurvaChart = (costSeries, saleSeries) => {
 
 
 
-
- const maxByType = useMemo(() => {
-
-
-
- if (!data?.inventoryByType?.length) return 0;
-
-
-
- return Math.max(...data.inventoryByType.map((x) => x.unidades));
-
-
-
- }, [data]);
 
  const generalInvRows = useMemo(() => {
  const rows = (data?.inventoryByType || []).map((x) => ({
@@ -1198,30 +1170,57 @@ const renderCurvaChart = (costSeries, saleSeries) => {
  return data?.comprasPeriodo || [];
  }, [dateMode, comprasDelMesEnYear, data?.comprasPeriodo]);
 
+ // Compras en soles no tienen precio en dólares: no se convierten.
  const getCompraUsdBase = useCallback((p) => {
+ if (p?.monedaCompra === 'PEN') return 0;
  const usd = Number(p?.precioUSD || 0);
  if (isFinite(usd) && usd > 0) return usd;
  const pen = Number(p?.costoTotal || 0);
  return TC_FIJO > 0 && isFinite(pen) && pen > 0 ? pen / TC_FIJO : 0;
  }, []);
 
- const getCompraPenBase = useCallback((p) => getCompraUsdBase(p) * TC_FIJO, [getCompraUsdBase]);
+ // Valor del producto en soles con el tipo de cambio real de la compra (sin envío).
+ const getCompraPenBase = useCallback((p) => {
+ const soles = Number(p?.valorSoles);
+ if (isFinite(soles) && soles > 0) return soles;
+ return getCompraUsdBase(p) * TC_FIJO;
+ }, [getCompraUsdBase]);
+
+ // Ratio ponderado del periodo (Σganancia / Σingresos), no la última fila.
+ const margenPeriodo = useMemo(() => {
+ const rows = (data?.sales?.perMonth || []).filter((row) => Number(row?.ingresos || 0) !== 0 || Number(row?.ganancia || 0) !== 0);
+ if (!rows.length) return null;
+ // El margen se mide solo sobre ventas con costo conocido (ingresosConCosto).
+ const ingresos = rows.reduce((sum, row) => sum + (Number(row?.ingresosConCosto ?? row?.ingresos ?? 0) || 0), 0);
+ const ganancia = rows.reduce((sum, row) => sum + (Number(row?.ganancia || 0) || 0), 0);
+ const sinCosto = rows.reduce((sum, row) => sum + (Number(row?.ventasSinCosto || 0) || 0), 0);
+ const costo = ingresos - ganancia;
+ return {
+ sinCosto,
+ meses: rows.length,
+ ganancia: +ganancia.toFixed(2),
+ margen: ingresos > 0 ? (ganancia / ingresos) * 100 : 0,
+ markup: costo > 0 ? (ganancia / costo) * 100 : 0,
+ };
+ }, [data?.sales?.perMonth]);
 
  const comprasPeriodoVistaResumen = useMemo(() => {
  const rows = comprasPeriodoVista || [];
- const unidades = rows.length;
+ // Con filtro de vendedor, un producto "ambos" cuenta su parte (0,5), igual que la tarjeta de inventario.
+ const share = (p) => Number(p?.participacion ?? 1) || 0;
+ const unidades = +rows.reduce((sum, p) => sum + share(p), 0).toFixed(2);
  const activos = (() => {
  const key = dateMode === 'year' ? yearMonthKeyFromCompras : appliedDates.from;
  const list = (data?.noVendidosDelPeriodo || []).filter((p) => {
  if (!key) return true;
  return String(p?.fechaCompra || '').slice(0, 7) === key;
  });
- return list.length;
+ return +list.reduce((sum, p) => sum + share(p), 0).toFixed(2);
  })();
  const capitalUsd = rows.reduce((sum, p) => sum + getCompraUsdBase(p), 0);
- const capital = capitalUsd * TC_FIJO;
+ const capital = rows.reduce((sum, p) => sum + getCompraPenBase(p), 0);
  return { unidades, activos, capital, capitalUsd };
- }, [comprasPeriodoVista, data?.noVendidosDelPeriodo, dateMode, yearMonthKeyFromCompras, appliedDates.from, getCompraUsdBase]);
+ }, [comprasPeriodoVista, data?.noVendidosDelPeriodo, dateMode, yearMonthKeyFromCompras, appliedDates.from, getCompraUsdBase, getCompraPenBase]);
 
  const inventarioTotalPeriodo = (!appliedDates.from && !appliedDates.to)
  ? (data?.summary?.inventoryHistoricalPurchasedUnits ?? generalInvTotalUnits)
@@ -1244,21 +1243,21 @@ const renderCurvaChart = (costSeries, saleSeries) => {
 
  const inventarioTipoComprasVista = useMemo(() => {
  const key = dateMode === 'year' ? yearMonthKeyFromCompras : appliedDates.from;
- const activosSet = new Set(
+ const activosShare = new Map(
  (data?.noVendidosDelPeriodo || [])
  .filter((p) => {
  if (!key) return true;
  return String(p?.fechaCompra || '').slice(0, 7) === key;
  })
- .map((p) => p?.productoId)
- .filter(Boolean)
+ .filter((p) => p?.productoId)
+ .map((p) => [p.productoId, Number(p?.participacion ?? 1) || 0])
  );
  const map = new Map();
  for (const p of comprasPeriodoVista || []) {
  const tipo = String(p?.tipo || 'otro').toLowerCase() || 'otro';
  const prev = map.get(tipo) || { tipo, unidades: 0, activos: 0, capital: 0 };
- prev.unidades += 1;
- if (activosSet.has(p?.productoId)) prev.activos += 1;
+ prev.unidades += Number(p?.participacion ?? 1) || 0;
+ prev.activos += activosShare.get(p?.productoId) || 0;
  prev.capital += Number(p?.costoTotal || 0) || 0;
  map.set(tipo, prev);
  }
@@ -1287,11 +1286,13 @@ const gananciasResumen = useMemo(() => {
 
  const ingresosByMonth = new Map();
  const gananciaByMonth = new Map();
+ const ingresosConCostoByMonth = new Map();
  for (const row of salesRowsRaw) {
  const month = String(row?.month || '').slice(0, 7);
  if (!month) continue;
  ingresosByMonth.set(month, Number(row?.ingresos || 0) || 0);
  gananciaByMonth.set(month, Number(row?.ganancia || 0) || 0);
+ ingresosConCostoByMonth.set(month, Number(row?.ingresosConCosto ?? row?.ingresos ?? 0) || 0);
  }
 
  const gastosByMonth = new Map();
@@ -1311,10 +1312,12 @@ const gananciasResumen = useMemo(() => {
  const ganancia = +(Number(gananciaByMonth.get(month) || 0)).toFixed(2);
  const gastos = +(Number(gastosByMonth.get(month) || 0)).toFixed(2);
  const gananciaReal = +(ingresos - gastos).toFixed(2);
- const costoVentas = +(ingresos - ganancia).toFixed(2);
- const utilidad = ingresos > 0 ? +((ganancia / ingresos) * 100).toFixed(2) : 0;
+ // El margen se calcula solo con las ventas que tienen costo conocido.
+ const ingresosConCosto = +(Number(ingresosConCostoByMonth.get(month) || 0)).toFixed(2);
+ const costoVentas = +(ingresosConCosto - ganancia).toFixed(2);
+ const utilidad = ingresosConCosto > 0 ? +((ganancia / ingresosConCosto) * 100).toFixed(2) : 0;
  const markup = costoVentas > 0 ? +((ganancia / costoVentas) * 100).toFixed(2) : 0;
- return { month, ingresos, ganancia, gastos, gananciaReal, utilidad, markup };
+ return { month, ingresos, ingresosConCosto, ganancia, gastos, gananciaReal, utilidad, markup };
  });
 
  const totalIngresos = +rows.reduce((s, x) => s + x.ingresos, 0).toFixed(2);
@@ -1329,11 +1332,14 @@ const gananciasResumen = useMemo(() => {
  const promedioGananciaMensualNormal = mesesConGanancia ? +(totalGanancia / mesesConGanancia).toFixed(2) : null;
  const promedioGananciaMensual = mesesConMovimiento ? +(totalGananciaReal / mesesConMovimiento).toFixed(2) : null;
  const promedioGastoMensual = mesesConGasto ? +(totalGastos / mesesConGasto).toFixed(2) : null;
- const promedioUtilidad = totalIngresos > 0 ? +((totalGanancia / totalIngresos) * 100).toFixed(2) : null;
- const costoVendidoTotal = totalIngresos - totalGanancia;
+ const totalIngresosConCosto = rows.reduce((s, x) => s + x.ingresosConCosto, 0);
+ const promedioUtilidad = totalIngresosConCosto > 0 ? +((totalGanancia / totalIngresosConCosto) * 100).toFixed(2) : null;
+ const costoVendidoTotal = totalIngresosConCosto - totalGanancia;
  const promedioMarkup = costoVendidoTotal > 0 ? +((totalGanancia / costoVendidoTotal) * 100).toFixed(2) : null;
  const selectedMonthKey = dateMode === 'month' ? (appliedDates.from || '') : '';
- const mesSeleccionado = selectedMonthKey ? rows.find((x) => x.month === selectedMonthKey) || null : null;
+ const mesSeleccionado = selectedMonthKey ? rows.find((x) => x.month === selectedMonthKey)
+ // Un mes ya empezado sin ventas ni compras vale 0; solo los meses futuros quedan sin dato.
+ || (data && selectedMonthKey <= `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}` ? { month: selectedMonthKey, ingresos: 0, ingresosConCosto: 0, ganancia: 0, gastos: 0, gananciaReal: 0, utilidad: 0, markup: 0 } : null) : null;
 
  return {
  rows,
@@ -1359,8 +1365,7 @@ const gananciasResumen = useMemo(() => {
  appliedDates.to,
  yearlyData?.sales?.perMonth,
  yearlyData?.comprasPeriodo,
- data?.sales?.perMonth,
- data?.comprasPeriodo,
+ data,
  yearKey,
  ]);
 
@@ -1371,84 +1376,6 @@ const gananciasResumen = useMemo(() => {
 
 
   const isGeneral = !appliedDates.from && !appliedDates.to;
-  const capitalTotalBreakdown = useMemo(() => {
-  const rows = data?.comprasPeriodo || [];
-  const productUsd = rows.reduce((sum, p) => sum + (Number(p?.precioUSD || 0) || 0), 0);
-  const shippingPen = rows.reduce((sum, p) => {
-  const totalPen = Number(p?.costoTotal || 0) || 0;
-  const productPen = (Number(p?.precioUSD || 0) || 0) * TC_FIJO;
-  return sum + Math.max(0, totalPen - productPen);
-  }, 0);
-  return {
-  productUsd: +productUsd.toFixed(2),
-  shippingPen: +shippingPen.toFixed(2),
-  };
-  }, [data?.comprasPeriodo]);
-
-  const capitalTotalAverage = useMemo(() => {
-  const monthKeyFromDate = (value) => {
-  const m = String(value || '').match(/^(\d{4})-(\d{2})/);
-  return m ? `${m[1]}-${m[2]}` : '';
-  };
-  const monthIndexFromKey = (key) => {
-  const [year, month] = String(key || '').split('-').map((v) => Number(v));
-  if (!year || !month) return null;
-  return year * 12 + month;
-  };
-  const monthsBetweenKeysInclusive = (fromKey, toKey) => {
-  const from = monthIndexFromKey(fromKey);
-  const to = monthIndexFromKey(toKey);
-  if (from == null || to == null || to < from) return 0;
-  return to - from + 1;
-  };
-  const capitalTotal = Number(data?.summary?.capitalTotal || 0);
-  const today = new Date();
-  const currentYear = today.getFullYear();
-  const currentMonth = today.getMonth() + 1;
-
-  if (dateMode === 'year') {
-  const selectedYear = Number(yearKey);
-  if (!selectedYear) return null;
-  const months = selectedYear < currentYear
-  ? 12
-  : selectedYear === currentYear
-  ? currentMonth
-  : 0;
-  if (months <= 0) return null;
-  return {
-  average: +(capitalTotal / months).toFixed(2),
-  months,
-  label: 'Promedio por mes',
-  detail: `${months} meses transcurridos`,
-  };
-  }
-
-  if (!isGeneral) return null;
-
-  const monthKeys = (data?.comprasPeriodo || [])
-  .map((p) => monthKeyFromDate(p?.fechaCompra))
-  .filter(Boolean)
-  .sort();
-  if (!monthKeys.length) return null;
-
-  const firstMonth = monthKeys[0];
-  const currentMonthKey = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
-  const lastDataMonth = monthKeys[monthKeys.length - 1];
-  const endMonth = lastDataMonth > currentMonthKey ? lastDataMonth : currentMonthKey;
-  const months = monthsBetweenKeysInclusive(firstMonth, endMonth);
-  if (months <= 0) return null;
-  return {
-  average: +(capitalTotal / months).toFixed(2),
-  months,
-  label: 'Promedio por mes',
-  detail: `${months} meses`,
-  };
-  }, [data?.comprasPeriodo, data?.summary?.capitalTotal, dateMode, isGeneral, yearKey]);
-
-  const capitalTotalShippingAverage = useMemo(() => {
-  if (!capitalTotalAverage?.months) return null;
-  return +(capitalTotalBreakdown.shippingPen / capitalTotalAverage.months).toFixed(2);
-  }, [capitalTotalAverage?.months, capitalTotalBreakdown.shippingPen]);
  const ventasMargenYear = useMemo(() => {
  if (dateMode === 'year') return String(yearKey);
  return '';
@@ -1505,6 +1432,7 @@ const gananciasResumen = useMemo(() => {
  ventas: Number(source?.ventas ?? source?.cantidad ?? source?.count ?? 0) || 0,
  gastos: Number(gastosByMonth.get(key) || 0) || 0,
  ingresos: Number(source?.ingresos || 0) || 0,
+ ingresosConCosto: Number(source?.ingresosConCosto ?? source?.ingresos ?? 0) || 0,
  ganancia: Number(source?.ganancia || 0) || 0,
  });
  cursorMonth += 1;
@@ -1525,24 +1453,17 @@ const gananciasResumen = useMemo(() => {
  const gastoTotal = rows.reduce((s, m) => s + (Number(m?.gastos || 0) || 0), 0);
  const ingresoTotal = rows.reduce((s, m) => s + (Number(m?.ingresos || 0) || 0), 0);
  const gananciaTotal = rows.reduce((s, m) => s + (Number(m?.ganancia || 0) || 0), 0);
- const margins = rows.map((m) => {
- const ingresos = Number(m?.ingresos || 0) || 0;
- const ganancia = Number(m?.ganancia || 0) || 0;
- const costo = ingresos - ganancia;
- return {
- utilidad: ingresos > 0 ? (ganancia / ingresos) * 100 : 0,
- markup: costo > 0 ? (ganancia / costo) * 100 : 0,
- };
- });
- const marginCount = margins.length;
+ // Márgenes ponderados (Σganancia / Σingresos con costo), no promedio de porcentajes mensuales.
+ const ingresoConCostoTotal = rows.reduce((s, m) => s + (Number(m?.ingresosConCosto ?? m?.ingresos ?? 0) || 0), 0);
+ const costoTotalVendido = ingresoConCostoTotal - gananciaTotal;
  return {
  compras: rows.length ? +(comprasTotal / rows.length).toFixed(2) : 0,
  ventas: rows.length ? +(ventasTotal / rows.length).toFixed(2) : 0,
  gasto: rows.length ? +(gastoTotal / rows.length).toFixed(2) : 0,
  ingreso: rows.length ? +(ingresoTotal / rows.length).toFixed(2) : 0,
  ganancia: rows.length ? +(gananciaTotal / rows.length).toFixed(2) : 0,
- utilidad: marginCount ? +(margins.reduce((s, m) => s + m.utilidad, 0) / marginCount).toFixed(2) : 0,
- markup: marginCount ? +(margins.reduce((s, m) => s + m.markup, 0) / marginCount).toFixed(2) : 0,
+ utilidad: ingresoConCostoTotal > 0 ? +((gananciaTotal / ingresoConCostoTotal) * 100).toFixed(2) : 0,
+ markup: costoTotalVendido > 0 ? +((gananciaTotal / costoTotalVendido) * 100).toFixed(2) : 0,
  meses: rows.length,
  };
  }, [ventasMargenRows]);
@@ -1552,9 +1473,10 @@ const gananciasResumen = useMemo(() => {
  ventasMargenHistoryRows.forEach((row) => {
  const year = String(row?.month || '').slice(0, 4);
  if (!/^\d{4}$/.test(year)) return;
- const current = byYear.get(year) || { year, compras: 0, ventas: 0, gastos: 0, ingresos: 0, ganancia: 0 };
+ const current = byYear.get(year) || { year, compras: 0, ventas: 0, gastos: 0, ingresos: 0, ingresosConCosto: 0, ganancia: 0 };
  current.ventas += Number(row?.ventas ?? row?.cantidad ?? row?.count ?? 0) || 0;
  current.ingresos += Number(row?.ingresos || 0) || 0;
+ current.ingresosConCosto = (current.ingresosConCosto || 0) + (Number(row?.ingresosConCosto ?? row?.ingresos ?? 0) || 0);
  current.ganancia += Number(row?.ganancia || 0) || 0;
  byYear.set(year, current);
  });
@@ -1585,26 +1507,29 @@ const gananciasResumen = useMemo(() => {
  const totalGastos = rows.reduce((sum, row) => sum + Number(row.gastos || 0), 0);
  const totalIngresos = rows.reduce((sum, row) => sum + Number(row.ingresos || 0), 0);
  const totalGanancia = rows.reduce((sum, row) => sum + Number(row.ganancia || 0), 0);
- const margins = rows.map((row) => {
- const ingresos = Number(row.ingresos || 0);
- const ganancia = Number(row.ganancia || 0);
- const costo = ingresos - ganancia;
- return {
- utilidad: ingresos > 0 ? (ganancia / ingresos) * 100 : 0,
- markup: costo > 0 ? (ganancia / costo) * 100 : 0,
- };
- });
+ const totalIngresosConCosto = rows.reduce((sum, row) => sum + Number(row.ingresosConCosto ?? row.ingresos ?? 0), 0);
+ const totalCostoVendido = totalIngresosConCosto - totalGanancia;
  return {
  compras: rows.length ? +(totalCompras / rows.length).toFixed(2) : 0,
  ventas: rows.length ? +(totalVentas / rows.length).toFixed(2) : 0,
  gasto: rows.length ? +(totalGastos / rows.length).toFixed(2) : 0,
  ingreso: rows.length ? +(totalIngresos / rows.length).toFixed(2) : 0,
  ganancia: rows.length ? +(totalGanancia / rows.length).toFixed(2) : 0,
- utilidad: rows.length ? +(margins.reduce((sum, row) => sum + row.utilidad, 0) / rows.length).toFixed(2) : 0,
- markup: rows.length ? +(margins.reduce((sum, row) => sum + row.markup, 0) / rows.length).toFixed(2) : 0,
+ utilidad: totalIngresosConCosto > 0 ? +((totalGanancia / totalIngresosConCosto) * 100).toFixed(2) : 0,
+ markup: totalCostoVendido > 0 ? +((totalGanancia / totalCostoVendido) * 100).toFixed(2) : 0,
  years: rows.length,
  };
  }, [ventasMargenYearRows]);
+ const ahora = new Date();
+ const mesDe = (dia) => `${dia.getFullYear()}-${String(dia.getMonth() + 1).padStart(2, '0')}`;
+ const periodosRapidos = [
+ { texto: 'Todo', modo: 'month', valor: '' },
+ { texto: 'Este mes', modo: 'month', valor: mesDe(ahora) },
+ { texto: 'Mes pasado', modo: 'month', valor: mesDe(new Date(ahora.getFullYear(), ahora.getMonth() - 1, 1)) },
+ { texto: 'Este año', modo: 'year', valor: String(ahora.getFullYear()) },
+ ];
+ const tabActual = TABS_ANALISIS.find(({ id }) => id === tab) || TABS_ANALISIS[0];
+ const periodoTexto = appliedDates.from ? (dateMode === 'year' ? `año ${appliedDates.from}` : periodoLegible(appliedDates.from)) : 'todo el historial';
  const sunatSellTc = Number(sunatFx?.sell ?? TC_FIJO) || TC_FIJO;
  const sunatGastoPeriodo = Number((data?.summary?.sunat?.gastoPeriodo ?? data?.summary?.sunat?.gastoProductos ?? 0)) || 0;
  const sunatEnviosRecogidos = Number((data?.summary?.sunat?.enviosRecogidos ?? data?.summary?.sunat?.gastoEnvio ?? 0)) || 0;
@@ -1619,6 +1544,7 @@ const gananciasResumen = useMemo(() => {
   0
  ).toFixed(2);
  const sunatGanancia = +(sunatTotalVendidoPeriodo - sunatTotalGastado).toFixed(2);
+ const sunatRespaldo = sunatGastoPeriodo > 0 ? (sunatDecPen / sunatGastoPeriodo) * 100 : null;
 
 
  return (
@@ -1634,62 +1560,58 @@ const gananciasResumen = useMemo(() => {
 
 
 
- <div className="flex flex-wrap gap-2 mb-3">
- <button className={`w-full sm:w-auto px-3 py-1.5 rounded border text-sm ${tab==='resumen'?'bg-gray-900 text-white':'bg-white hover:bg-gray-50'}`} onClick={()=>setTab('resumen')}>Resumen general</button>
- <button className={`w-full sm:w-auto px-3 py-1.5 rounded border text-sm ${tab==='economico'?'bg-gray-900 text-white':'bg-white hover:bg-gray-50'}`} onClick={()=>setTab('economico')}>Analisis economico</button>
- <button className={`w-full sm:w-auto px-3 py-1.5 rounded border text-sm ${tab==='sunat'?'bg-gray-900 text-white':'bg-white hover:bg-gray-50'}`} onClick={()=>setTab('sunat')}>Analisis Sunat</button>
- <button className={`w-full sm:w-auto px-3 py-1.5 rounded border text-sm ${tab==='productos'?'bg-gray-900 text-white':'bg-white hover:bg-gray-50'}`} onClick={()=>setTab('productos')}>Analisis de productos</button>
- <button className={`w-full sm:w-auto px-3 py-1.5 rounded border text-sm ${tab==='ganancias'?'bg-gray-900 text-white':'bg-white hover:bg-gray-50'}`} onClick={()=>setTab('ganancias')}>Analisis de ganancias</button>
- <button className={`w-full sm:w-auto px-3 py-1.5 rounded border text-sm ${tab==='finanzas'?'bg-gray-900 text-white':'bg-white hover:bg-gray-50'}`} onClick={()=>setTab('finanzas')}>Finanzas y cobros</button>
+ <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+ <h1 className="text-2xl font-semibold text-slate-950 sm:text-3xl">Análisis del negocio</h1>
+ <div className="flex flex-wrap items-center gap-2">
+ <div role="group" aria-label="Cuánto detalle ver" className="flex rounded-lg border border-slate-300 bg-white p-0.5 text-sm">
+ {[[false, 'Sencillo'], [true, 'Completo']].map(([valor, texto]) => <button key={texto} type="button" aria-pressed={detalle === valor} onClick={() => cambiarDetalle(valor)} className={`rounded-md px-3 py-1.5 ${detalle === valor ? 'bg-slate-900 font-semibold text-white' : 'text-slate-700 hover:bg-slate-50'}`}>{texto}</button>)}
  </div>
- {tab === 'finanzas' && <FinanzasPanel />}
-
-
-
- <div className={`${tab === 'finanzas' ? 'hidden ' : ''}flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-6`}>
-
-
-
- <h1 className="text-3xl font-semibold">Analisis</h1>
-
-
-
- <div className={`${tab === 'finanzas' ? 'hidden ' : ''}flex flex-wrap items-center gap-2 w-full sm:w-auto`}>
-
-
-
+ <button
+ onClick={() => (typeof setVista === 'function' ? setVista(analisisBack) : window.history.back())}
+ className="shrink-0 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm hover:bg-slate-50"
+ >
+ &larr; Volver
+ </button>
+ </div>
+ </div>
+ <nav aria-label="Secciones de análisis" className="-mx-4 mb-4 flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] border-b border-slate-200 px-4 sm:mx-0 sm:px-0">
+ {TABS_ANALISIS.map(({ id, nombre }) => (
+ <button key={id} type="button" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)} className={`shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium ${tab === id ? 'border-blue-700 text-blue-800' : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'}`}>{nombre}</button>
+ ))}
+ </nav>
+ <div className="mb-5 space-y-3">
+ <p className="max-w-3xl text-base text-slate-700">{tabActual.guia}</p>
+ {detalle && <Glosario key={tab} claves={tabActual.terminos} />}
+ </div>
+ {tab === 'finanzas' && <FinanzasPanel detalle={detalle} />}
+ <div className={`${tab === 'finanzas' ? 'hidden ' : ''}mb-5 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:flex-row lg:items-center lg:justify-between`}>
+ <div>
+ <div className="font-semibold text-slate-950">Estás viendo: {periodoTexto}</div>
+ <div className="text-sm text-slate-500">{sellerFilter ? `Solo ${sellerFilter}` : 'Ambos vendedores'}{lastUpdated ? ` · actualizado ${new Date(lastUpdated).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' })}` : ''}{isStale ? ' (actualizando…)' : ''}</div>
+ </div>
+ <div className="flex flex-wrap items-center gap-2">
  <select
- className="border rounded px-2 py-1 text-sm w-full sm:w-auto"
+ aria-label="Vendedor"
+ className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"
  value={sellerFilter}
  onChange={(e) => setSellerFilter(e.target.value)}
  >
- <option value="">General</option>
+ <option value="">Ambos vendedores</option>
  <option value="Gonzalo">Gonzalo</option>
  <option value="Renato">Renato</option>
  </select>
 
- <select
- className="border rounded px-2 py-1 text-sm w-full sm:w-auto"
- value={dateMode}
- onChange={(e) => {
- const v = e.target.value;
- setDateMode(v);
- if (v === 'year') {
- const y = String(new Date().getFullYear());
- setAppliedDates({ from: y, to: y });
- } else {
- setAppliedDates({ from: '', to: '' });
- }
- }}
- >
- <option value="month">Mes</option>
- <option value="year">A{'\u00f1'}o</option>
- </select>
-
+ <div role="group" aria-label="Período" className="flex flex-wrap gap-1">
+ {periodosRapidos.map(({ texto, modo, valor }) => {
+ const activo = dateMode === modo && appliedDates.from === valor;
+ return <button key={texto} type="button" aria-pressed={activo} onClick={() => { setDateMode(modo); setAppliedDates({ from: valor, to: valor }); }} className={`rounded-lg border px-3 py-2 text-sm ${activo ? 'border-slate-900 bg-slate-900 font-semibold text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>{texto}</button>;
+ })}
+ </div>
  {dateMode === 'month' ? (
  <input
  type="month"
- className="border rounded px-2 py-1 text-sm w-full sm:w-auto"
+ aria-label="Mes a analizar"
+ className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"
  value={appliedDates.from}
  onChange={(e) => {
  const v = e.target.value;
@@ -1700,11 +1622,14 @@ const gananciasResumen = useMemo(() => {
  ) : (
  <input
  type="number"
- className="border rounded px-2 py-1 text-sm w-full sm:w-auto"
- value={appliedDates.from || String(new Date().getFullYear())}
+ aria-label="Año a analizar"
+ className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"
+ value={yearDraft}
  onChange={(e) => {
  const v = e.target.value;
- setAppliedDates({ from: v, to: v });
+ setYearDraft(v);
+ // Solo recarga con un año completo: evita pedir "2", "20", "202" al escribir.
+ if (/^\d{4}$/.test(v) && Number(v) >= 2000 && Number(v) <= 2100) setAppliedDates({ from: v, to: v });
  }}
  placeholder={`A${'\u00f1'}o`}
  min="2000"
@@ -1712,50 +1637,7 @@ const gananciasResumen = useMemo(() => {
  step="1"
  />
  )}
- <button
- className="w-full sm:w-auto px-3 py-1.5 rounded border text-sm bg-white hover:bg-gray-50"
- onClick={() => {
 
-
-
- setAppliedDates({ from: '', to: '' });
-
-
-
- setProductFilters({ tipo: '', gama: '', proc: '', pantalla: '' });
- setSellerFilter('');
- setDateMode('month');
-
-
-
- }}
-
-
-
- >
-
-
-
- Limpiar
-
-
-
- </button>
-
-
-
- <button
- onClick={() => (typeof setVista === 'function' ? setVista(analisisBack) : window.history.back())}
- className="w-full sm:w-auto px-4 py-2 bg-white border rounded shadow-sm hover:bg-gray-100"
- >
-
-
-
- &larr; Volver
-
-
-
- </button>
 
 
 
@@ -1795,53 +1677,37 @@ const gananciasResumen = useMemo(() => {
 
 
 
- {/* Indicador de actualizado */}
-
-
-
- {lastUpdated ? (
-
-
-
- <div className={`${tab === 'finanzas' ? 'hidden ' : ''}text-xs text-gray-500 mb-2`}>Actualizado {new Date(lastUpdated).toLocaleString()} {isStale ? '(actualizando...)' : ''}</div>
-
-
-
- ) : null}
-
-
-
  {/* Resumen superior */}
 
 
 
- <div className={`${tab !== 'economico' ? 'hidden ' : ''}grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-6`}>
+ <div className={`${tab !== 'economico' || !detalle ? 'hidden ' : ''}grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6`}>
 
 
 
  <Card
- title="Inventario"
+ title={isGeneral ? 'Tus equipos (unidades)' : 'Equipos comprados en el período'}
  value={
  <div className="w-full">
  <div className="grid grid-cols-3 divide-x divide-gray-200">
  <div className="flex flex-col justify-end pr-3">
- <span className="text-xs font-normal leading-4 text-gray-500">Neto</span>
+<span className="text-xs font-normal leading-4 text-gray-500" title={isGeneral ? 'Equipos sin vender hoy' : 'De las compradas en el periodo, las que hoy siguen sin venderse'}>{isGeneral ? 'Sin vender' : 'Sin vender hoy'}</span>
  <span className="leading-7">
  {data.summary?.inventoryUnsoldUnits ?? data.summary?.inventoryActiveUnits ?? '-'}
  </span>
  </div>
  <div className="flex flex-col justify-end px-3">
- <span className="text-xs font-normal leading-4 text-gray-500">Activo</span>
+<span className="text-xs font-normal leading-4 text-gray-500" title="Sin vender y ya recogidos (listos para vender)">Listos para vender</span>
  <span className="leading-7">{data.summary?.inventoryAvailableUnits ?? '-'}</span>
  </div>
  <div className="flex flex-col justify-end pl-3">
- <span className="text-xs font-normal leading-4 text-gray-500">Total</span>
+<span className="text-xs font-normal leading-4 text-gray-500" title={isGeneral ? 'Todas las unidades compradas en el historial' : 'Unidades compradas en el periodo'}>Compradas</span>
  <span className="leading-7">{inventarioTotalPeriodo ?? '-'}</span>
  </div>
  </div>
  {inventarioPromedioMensual != null ? (
- <div className="mt-2 text-[11px] font-normal leading-4 text-gray-400">
- Prom/mes: {inventarioPromedioMensual.toLocaleString('es-PE', { maximumFractionDigits: 1 })}
+ <div className="mt-2 text-sm font-normal text-gray-500">
+ Compras en promedio al mes: {inventarioPromedioMensual.toLocaleString('es-PE', { maximumFractionDigits: 1 })}
  </div>
  ) : null}
  </div>
@@ -1850,113 +1716,60 @@ const gananciasResumen = useMemo(() => {
 
 
 
+ {/* Capital inmovilizado, Capital total y Rotación están en el panel financiero (calculados al cierre del periodo). */}
+
+
+
  <Card
- title="Capital inmovilizado"
- value={<Currency v={data.summary?.capitalInmovilizado} />}
- sub={
- <>
- <span>Producto: <Currency v={data.summary?.capitalInmovilizadoProducto} /> - Envio: <Currency v={data.summary?.capitalInmovilizadoEnvio} /></span>
- <span className="block text-[11px] text-gray-400">Envio solo para productos recogidos.</span>
- </>
- }
+ title={dateMode === 'year' ? `Margen del a${'\u00f1'}o ${yearKey}` : isGeneral ? 'Margen hist\u00f3rico' : 'Margen del mes'}
+ value={margenPeriodo ? (<span className="flex items-center gap-2"><span title="Margen sobre venta = ganancia / precio de venta"><Percent v={margenPeriodo.margen} /></span><span className="text-gray-400">/</span><span title="Markup sobre costo = ganancia / costo"><Percent v={margenPeriodo.markup} /></span></span>) : '-'}
+ sub={margenPeriodo ? (<><span className="block">Margen (sobre la venta) / Markup (sobre el costo)</span><span className="block">Ganancia bruta: <Currency v={margenPeriodo.ganancia} /> ({margenPeriodo.meses} {margenPeriodo.meses === 1 ? 'mes' : 'meses'} con ventas)</span>{margenPeriodo.sinCosto > 0 ? <span className="block text-amber-700">{margenPeriodo.sinCosto} {margenPeriodo.sinCosto === 1 ? 'venta' : 'ventas'} sin costo: fuera del margen</span> : null}</>) : 'Sin ventas en este período'}
  />
-
-  <Card
-  title="Capital total"
-  value={<Currency v={data.summary?.capitalTotal} />}
-  sub={
-  <>
-  {capitalTotalAverage ? (
-  <span className="block">
-  {capitalTotalAverage.label}: <Currency v={capitalTotalAverage.average} /> ({capitalTotalAverage.detail})
-  </span>
-  ) : null}
-  {capitalTotalAverage ? (
-  <>
-  <span className="block">Producto USD prom.: {fmtUSD(capitalTotalBreakdown.productUsd / capitalTotalAverage.months)}</span>
-  {dateMode === 'year' ? (
-  <span className="block">Envio: <Currency v={capitalTotalBreakdown.shippingPen} /></span>
-  ) : null}
-  <span className="block">Envio prom.: <Currency v={capitalTotalShippingAverage} /></span>
-  </>
-  ) : null}
-  </>
-  }
-  />
-
-
-
- <Card title="Rotacion (mediana)" value={`${data.summary?.rotationMedianDaysOverall ?? '-'} dias`} />
-
-
-
- <Card title={isGeneral ? "Margenes promedio (ult. mes)" : "Margenes promedio (mes)"} value={(() => { const rows = data.sales?.perMonth || []; const row = rows[rows.length - 1]; if (!row) return '-'; const ingresos = Number(row.ingresos || 0); const ganancia = Number(row.ganancia || 0); const costo = ingresos - ganancia; const utilidad = ingresos > 0 ? (ganancia / ingresos) * 100 : 0; const markup = costo > 0 ? (ganancia / costo) * 100 : 0; return (<span className="flex items-center gap-2"><Percent v={utilidad} /><span className="text-gray-400">/</span><Percent v={markup} /></span>); })()} sub={(() => { const rows = data.sales?.perMonth || []; const row = rows[rows.length - 1]; return row ? (<span>Ganancia: <Currency v={row.ganancia} /></span>) : null; })()} />
 
 
 
  </div>
 
  {tab === 'sunat' && (
- <div className="bg-white rounded-xl border shadow-sm p-5 mb-6">
- <h2 className="text-lg font-semibold mb-1">Analisis Sunat</h2>
- <div className="text-xs text-gray-500 mb-4">
- {dateMode === 'year'
- ? `Periodo: A${'\u00f1'}o ${appliedDates.from || yearKey}`
- : `Periodo: ${appliedDates.from || 'Mes seleccionado'}`}
+ <div className="mb-6 space-y-5">
+ <RegimenesSunat from={profitRange.from} to={profitRange.to} vendedor={sellerFilter || undefined} periodo={periodoTexto} />
+ <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+ <h2 className="text-lg font-semibold text-slate-950">La cuenta, paso a paso</h2>
+ <p className="mt-1 text-sm text-slate-500">Así se obtiene cada número. Período: {periodoTexto}.</p>
+ <ol className="mt-4 max-w-3xl divide-y divide-slate-200">
+ {[
+  { n: 1, titulo: 'Valor declarado (DEC)', texto: <>Suma del DEC de los productos comprados: {fmtUSD(sunatDecUsd)} × tipo de cambio {sunatSellTc.toFixed(3)} (SUNAT venta, {sunatFx?.date ? fmtDate(sunatFx.date) : 'sin fecha'}).</>, valor: sunatDecPen },
+  { n: 2, signo: '+', titulo: 'Envíos recogidos', texto: 'Envío de los productos que ya recogiste. Los que siguen en camino todavía no cuentan.', valor: sunatEnviosRecogidos },
+  { n: 3, signo: '=', titulo: 'Gasto para SUNAT', texto: 'Valor declarado más envíos.', valor: sunatTotalGastado, total: true },
+  { n: 4, titulo: 'Lo que vendiste', texto: 'Total de ventas del mismo período.', valor: sunatTotalVendidoPeriodo },
+  { n: 5, signo: '=', titulo: 'Ventas menos gasto para SUNAT', texto: 'Paso 4 menos paso 3. No es tu ganancia: lo comprado y lo vendido en el período son productos distintos.', valor: sunatGanancia, total: true },
+ ].map(({ n, signo, titulo, texto, valor, total }) => (
+ <li key={n} className={`flex items-start gap-3 px-2 py-3 ${total ? 'bg-slate-50' : ''}`}>
+ <span aria-hidden="true" className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white">{n}</span>
+ <div className="min-w-0 flex-1 sm:flex sm:items-start sm:justify-between sm:gap-6">
+ <div><div className="font-medium text-slate-950">{titulo}</div><div className="mt-0.5 text-sm text-slate-500">{texto}</div></div>
+ <strong className={`mt-1 block whitespace-nowrap tabular-nums text-slate-950 sm:mt-0 ${total ? 'text-xl' : 'text-lg'}`}>{signo ? `${signo} ` : ''}<Currency v={valor} /></strong>
  </div>
- <div className="grid grid-cols-1 md:grid-cols-6 gap-3">
- <Card
- title="Gasto real del periodo"
- value={<Currency v={sunatGastoPeriodo} />}
- sub={<span>Solo costo de productos comprados en el periodo.</span>}
- />
- <Card
- title="Valor DEC del periodo"
- value={fmtUSD(sunatDecUsd)}
- sub={
- <>
- <span>Suma del valor DEC de todos los productos comprados en el periodo.</span>
- <span className="block">Soles (TC SUNAT {sunatSellTc.toFixed(3)}): <Currency v={sunatDecPen} /></span>
- <span className="block">Fecha TC: {sunatFx?.date || '-'}</span>
- {sunatFx?.fallback ? <span className="block text-amber-700">TC fallback aplicado ({TC_FIJO}). {sunatFx?.reason ? `Motivo: ${sunatFx.reason}` : ''}</span> : null}
- {sunatFxError ? <span className="block text-red-600">{sunatFxError}</span> : null}
- </>
- }
- />
- <Card
- title="Envios recogidos"
- value={<Currency v={sunatEnviosRecogidos} />}
- sub={<span>Costo de envio solo de productos recogidos.</span>}
- />
- <Card
- title="Total Gastado Sunat"
- value={<Currency v={sunatTotalGastado} />}
- sub={<span>Valor DEC en soles + envios recogidos.</span>}
- />
- <Card
- title="Total vendido del periodo"
- value={<Currency v={sunatTotalVendidoPeriodo} />}
- sub={<span>Total de ventas del periodo seleccionado.</span>}
- />
- <Card
- title="Ganancia Sunat"
- value={<Currency v={sunatGanancia} />}
- sub={<span>Total vendido del periodo - Total Gastado Sunat.</span>}
- />
+ </li>
+ ))}
+ </ol>
+ {sunatFx?.fallback ? <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">No se pudo consultar el tipo de cambio de SUNAT; se usó {TC_FIJO}. {sunatFx?.reason ? `Motivo: ${sunatFx.reason}` : ''}</p> : null}
+ {sunatFxError ? <p className="mt-3 text-sm text-red-700">{sunatFxError}</p> : null}
+ </section>
+ <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+ <h2 className="text-lg font-semibold text-slate-950">Lo que pagaste y lo que está declarado</h2>
+ <p className="mt-1 max-w-3xl text-sm text-slate-500">Solo el precio de los productos comprados en el período, sin envíos.</p>
+ <div className="mt-4 max-w-3xl space-y-4">
+ <BarraParte etiqueta="Gasto real en productos" valor={<Currency v={sunatGastoPeriodo} />} parte={sunatGastoPeriodo / (Math.max(sunatGastoPeriodo, sunatDecPen) || 1) * 100} color={COLORES.costo} />
+ <BarraParte etiqueta="Valor declarado (DEC)" valor={<Currency v={sunatDecPen} />} parte={sunatDecPen / (Math.max(sunatGastoPeriodo, sunatDecPen) || 1) * 100} color={COLORES.compras} />
  </div>
- <div className="text-[11px] text-gray-400 mt-3">Envio SUNAT: solo se cuenta para productos recogidos.</div>
+ {sunatRespaldo != null && <p className="mt-4 max-w-3xl text-sm text-slate-700">El valor declarado equivale al <strong>{sunatRespaldo.toFixed(0)}%</strong> de lo que pagaste por los productos. Es una referencia: revísala con tu contador.</p>}
+ </section>
  </div>
  )}
+ {(tab === 'resumen' || tab === 'economico' || tab === 'ganancias') && <FinancialDashboard view={tab} detalle={detalle} conMeses={isGeneral || dateMode === 'year'} from={profitRange.from} to={profitRange.to} filters={profitFilters} />}
 
-
-
-
-
-
-
- {(tab === 'resumen' || tab === 'economico' || tab === 'ganancias') && <FinancialDashboard view={tab} from={profitRange.from} to={profitRange.to} filters={profitFilters} />}
-
- {tab === 'economico' && (
+ {detalle && tab === 'economico' && (
  <div className="flex flex-col">
 
  {/* Inventario por tipo (general) */}
@@ -1967,7 +1780,7 @@ const gananciasResumen = useMemo(() => {
 
 
 
- <div className={`${tab !== 'economico' ? 'hidden ' : ''}order-2 bg-white rounded-xl border shadow-sm p-5 mb-6`}>
+ <div id="eco-tipos" className={`${tab !== 'economico' || !detalle ? 'hidden ' : ''}order-2 bg-white rounded-xl border shadow-sm p-5 mb-6`}>
 
 
 
@@ -1979,7 +1792,7 @@ const gananciasResumen = useMemo(() => {
 
 
 
- <div className="text-xs text-gray-500">Unidades activas y capital</div>
+ <div className="text-xs text-gray-500">Lo que tienes sin vender y cuánto te costó</div>
 
 
 
@@ -1987,7 +1800,7 @@ const gananciasResumen = useMemo(() => {
 
 
 
- <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+ <div className="space-y-6">
 
 
 
@@ -1995,22 +1808,16 @@ const gananciasResumen = useMemo(() => {
 
 
 
- <div className="flex items-center gap-4 mb-2 text-[11px] text-slate-500">
-<span className="inline-flex items-center gap-1.5">
-<span className="w-2.5 h-2.5 rounded-full bg-gradient-to-r from-teal-500 to-emerald-600 inline-block" />
-Total
-</span>
-<span className="inline-flex items-center gap-1.5">
-<span className="w-2.5 h-2.5 rounded-full bg-gradient-to-r from-emerald-200 to-teal-200 inline-block" />
-Activo
-</span>
-</div>
+ <div className="mb-3 flex flex-wrap items-center gap-4 text-sm text-slate-600">
+ <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: COLORES.ventas }} />Ya en tus manos, listo para vender</span>
+ <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: '#b7cfec' }} />Comprado, aún en camino</span>
+ </div>
 
 {generalInvRows.map((x) => (
 
 
 
- <Bar key={x.tipo} label={`${x.tipo} (${x.unidades}, act: ${x.activos})`} value={x.unidades} subValue={x.activos} totalBase={generalInvTotalUnits} max={maxByType} />
+ <Bar key={x.tipo} label={productAnalysisTypeLabel(x.tipo)} value={x.unidades} subValue={x.activos} totalBase={generalInvTotalUnits} />
 
 
 
@@ -2041,8 +1848,8 @@ Activo
 
 
  <th className="py-1">Unidades</th>
-<th className="py-1">% Total</th>
-<th className="py-1">% Activo</th>
+<th className="py-1">% del stock</th>
+<th className="py-1">% listo</th>
 
 
 
@@ -2070,7 +1877,7 @@ Activo
 
 
 
- <td className="py-1">{x.tipo}</td>
+ <td className="py-1">{productAnalysisTypeLabel(x.tipo)}</td>
 
 
 
@@ -2116,7 +1923,7 @@ Activo
 
 
 
- <div className="text-[11px] text-gray-500">Compras, ventas, ganancia y rotación</div>
+ <div className="text-[11px] text-gray-500">Lo comprado, lo vendido y cuánto demora</div>
 
 
 
@@ -2128,7 +1935,7 @@ Activo
 
 
 
- <table className="w-full text-xs">
+ <table className="w-full min-w-[820px] text-sm [&_td]:pr-3 [&_th]:pr-3">
 
 
 
@@ -2156,19 +1963,19 @@ Activo
 
 
 
- <th className="py-1 whitespace-nowrap">U. C/V</th>
+ <th className="py-1 whitespace-nowrap">Compradas / vendidas</th>
 
 
 
- <th className="py-1">% del total</th>
+ <th className="py-1">% de lo comprado</th>
 
 
 
- <th className="py-1">% gan. / equipo</th>
+ <th className="py-1">Markup por equipo</th>
 
 
 
- <th className="py-1">Rotación media</th>
+ <th className="py-1">Días en venderse</th>
 
 
 
@@ -2192,7 +1999,7 @@ Activo
 
 
 
- <td className="py-1">{x.tipo}</td>
+ <td className="py-1">{productAnalysisTypeLabel(x.tipo)}</td>
 
 
 
@@ -2220,7 +2027,7 @@ Activo
 
 
 
- <td className="py-1">{x.rotacionMedia != null ? `${x.rotacionMedia} dias` : '-'}</td>
+ <td className="py-1">{x.rotacionMedia != null ? `${x.rotacionMedia} días` : '-'}</td>
 
 
 
@@ -2296,7 +2103,7 @@ Activo
 
 
 
- <div className={`${tab !== 'economico' ? 'hidden ' : ''}order-4 bg-white rounded-xl border shadow-sm p-5 mb-6`}>
+ <div className={`${tab !== 'economico' || !detalle ? 'hidden ' : ''}order-4 bg-white rounded-xl border shadow-sm p-5 mb-6`}>
 
 
 
@@ -2304,11 +2111,11 @@ Activo
 
 
 
- <h2 className="text-lg font-semibold">Pendientes por vender (recogidos)</h2>
+ <h2 className="text-lg font-semibold">Listos para vender</h2>
 
 
 
- <div className="text-xs text-gray-500">Lista completa de stock recogido sin venta</div>
+ <div className="text-xs text-gray-500">Equipos que ya tienes en tus manos y aún no vendes</div>
 
 
 
@@ -2368,7 +2175,7 @@ Activo
 
 
 
- <th className="py-1">Dias desde recogido</th>
+ <th className="py-1">Días desde que lo recogiste</th>
 
 
 
@@ -2454,7 +2261,7 @@ Activo
 
  {/* Compras del mes (modo Mes) */}
  {!isGeneral && (
- <div className={`${tab !== 'economico' ? 'hidden ' : ''}order-2 grid grid-cols-1 xl:grid-cols-2 gap-5 mb-6`}>
+ <div id="eco-tipos" className={`${tab !== 'economico' || !detalle ? 'hidden ' : ''}order-2 grid grid-cols-1 gap-5 mb-6`}>
  <div className="bg-white rounded-xl border shadow-sm p-5">
  <div className="flex items-center justify-between mb-3">
  <h2 className="text-lg font-semibold">Compras del mes</h2>
@@ -2463,7 +2270,7 @@ Activo
  </div>
  </div>
  <div className="text-xs text-gray-500 mb-2">
- Unidades: {comprasPeriodoVistaResumen.unidades} (activo: {comprasPeriodoVistaResumen.activos}) Capital: <Currency v={comprasPeriodoVistaResumen.capital} /> {comprasPeriodoVistaResumen.capitalUsd > 0 ? <span className="text-gray-400">· {fmtUSD(comprasPeriodoVistaResumen.capitalUsd)}</span> : null}
+ Unidades: {comprasPeriodoVistaResumen.unidades} (sin vender hoy: {comprasPeriodoVistaResumen.activos}) · Capital: <Currency v={comprasPeriodoVistaResumen.capital} /> {comprasPeriodoVistaResumen.capitalUsd > 0 ? <span className="text-gray-400">· {fmtUSD(comprasPeriodoVistaResumen.capitalUsd)}</span> : null}
  </div>
  <div className="max-h-80 overflow-auto">
  <table className="min-w-[560px] w-full text-sm">
@@ -2500,33 +2307,33 @@ Activo
  <div className="mt-6">
  <div className="flex items-center justify-between mb-2">
  <h3 className="text-sm font-semibold text-gray-800">Resumen económico por tipo</h3>
- <div className="text-[11px] text-gray-500">Compras, ventas, ganancia y rotación</div>
+ <div className="text-[11px] text-gray-500">Lo comprado, lo vendido y cuánto demora</div>
  </div>
  <div className="overflow-x-auto">
- <table className="w-full text-xs">
+ <table className="w-full min-w-[820px] text-sm [&_td]:pr-3 [&_th]:pr-3">
  <thead>
  <tr className="text-left text-gray-500">
  <th className="py-1">Tipo</th>
  <th className="py-1">Comprado</th>
  <th className="py-1">Vendido</th>
  <th className="py-1">Ganancia</th>
- <th className="py-1 whitespace-nowrap">U. C/V</th>
- <th className="py-1">% del total</th>
- <th className="py-1">% gan. / equipo</th>
- <th className="py-1">Rotación media</th>
+ <th className="py-1 whitespace-nowrap">Compradas / vendidas</th>
+ <th className="py-1">% de lo comprado</th>
+ <th className="py-1">Markup por equipo</th>
+ <th className="py-1">Días en venderse</th>
  </tr>
  </thead>
  <tbody>
  {generalTypeEconomicsRows.map((x) => (
  <tr key={`eco-vista-tipo-${x.tipo}`} className="border-t">
- <td className="py-1">{x.tipo}</td>
+ <td className="py-1">{productAnalysisTypeLabel(x.tipo)}</td>
  <td className="py-1"><Currency v={x.compradoTotal} /></td>
  <td className="py-1"><Currency v={x.vendidoTotal} /></td>
  <td className="py-1"><Currency v={x.gananciaTotal} /></td>
  <td className="py-1 whitespace-nowrap">{x.unidadesCompradas}/{x.unidadesVendidas}</td>
  <td className="py-1"><Percent v={x.porcentajeSobreTotalProductos} /></td>
  <td className="py-1"><Percent v={x.margenPromedio} /></td>
- <td className="py-1">{x.rotacionMedia != null ? `${x.rotacionMedia} dias` : '-'}</td>
+ <td className="py-1">{x.rotacionMedia != null ? `${x.rotacionMedia} días` : '-'}</td>
  </tr>
  ))}
  {generalTypeEconomicsRows.length === 0 && (
@@ -2545,18 +2352,12 @@ Activo
  <div className="text-xs text-gray-500">Unidades y capital del mismo mes</div>
  </div>
  <div className="mb-3">
- <div className="flex items-center gap-4 mb-2 text-[11px] text-slate-500">
- <span className="inline-flex items-center gap-1.5">
- <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-r from-teal-500 to-emerald-600 inline-block" />
- Total
- </span>
- <span className="inline-flex items-center gap-1.5">
- <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-r from-emerald-200 to-teal-200 inline-block" />
- Activo
- </span>
+ <div className="mb-3 flex flex-wrap items-center gap-4 text-sm text-slate-600">
+ <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: COLORES.ventas }} />Sin vender hoy</span>
+ <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: '#b7cfec' }} />Ya vendido</span>
  </div>
  {inventarioTipoComprasVista.map((x) => (
- <Bar key={`inv-vista-${x.tipo}`} label={`${x.tipo} (${x.unidades}, act: ${x.activos || 0})`} value={x.unidades} subValue={x.activos || 0} totalBase={comprasPeriodoVistaResumen.unidades} />
+ <Bar key={`inv-vista-${x.tipo}`} label={productAnalysisTypeLabel(x.tipo)} value={x.unidades} subValue={x.activos || 0} totalBase={comprasPeriodoVistaResumen.unidades} textoTotal="compradas" textoActivo="sin vender" />
  ))}
  {!inventarioTipoComprasVista.length && (
  <div className="text-sm text-gray-500">Sin inventario para ese mes.</div>
@@ -2568,16 +2369,16 @@ Activo
  <tr className="text-left text-gray-500">
  <th className="py-1">Tipo</th>
  <th className="py-1">Unidades</th>
-<th className="py-1">% Total</th>
-<th className="py-1">% Activo</th>
+<th className="py-1">% de compras</th>
+<th className="py-1">% sin vender</th>
  <th className="py-1">Capital</th>
  </tr>
  </thead>
  <tbody>
  {inventarioTipoComprasVista.map((x) => (
  <tr key={`inv-vista-t-${x.tipo}`} className="border-t">
- <td className="py-1">{x.tipo}</td>
- <td className="py-1">{x.unidades} (act: {x.activos || 0})</td>
+ <td className="py-1">{productAnalysisTypeLabel(x.tipo)}</td>
+ <td className="py-1">{x.unidades} ({x.activos || 0} sin vender)</td>
  <td className="py-1">{comprasPeriodoVistaResumen.unidades > 0 ? `${Math.round((x.unidades / comprasPeriodoVistaResumen.unidades) * 100)}%` : '0%'}</td>
  <td className="py-1">{x.unidades > 0 ? `${Math.round(((x.activos || 0) / x.unidades) * 100)}%` : '0%'}</td>
  <td className="py-1"><Currency v={x.capital} /></td>
@@ -2597,7 +2398,7 @@ Activo
 
 
 
- <div className={`${tab !== 'economico' ? 'hidden ' : ''}order-3 bg-white rounded-xl border shadow-sm p-5 mb-6`}>
+ <div className={`${tab !== 'economico' || !detalle ? 'hidden ' : ''}order-3 bg-white rounded-xl border shadow-sm p-5 mb-6`}>
 
 
 
@@ -2609,7 +2410,7 @@ Activo
 
 
 
- <div className="text-xs text-gray-500">Vendidos y por vender segAn el mes seleccionado</div>
+ <div className="text-xs text-gray-500">Vendidos y por vender según el mes seleccionado</div>
 
 
 
@@ -2653,7 +2454,7 @@ Activo
 
 
 
- <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+ <div className="grid grid-cols-1 2xl:grid-cols-2 gap-6">
 
 
 
@@ -2721,7 +2522,7 @@ Activo
 
 
 
- <th className="py-1">% ganancia</th>
+<th className="py-1" title="Ganancia / costo">Markup %</th>
 
 
 
@@ -2853,7 +2654,7 @@ Activo
 
 
 
- <th className="py-1">Dias desde recogido</th>
+ <th className="py-1">Días desde que lo recogiste</th>
 
 
 
@@ -2953,11 +2754,11 @@ Activo
 
 
 
- <div className={`${tab !== 'economico' ? 'hidden ' : ''}order-6 bg-white rounded-xl border shadow-sm p-5 mb-6`}>
+ <div className={`${tab !== 'economico' || !detalle ? 'hidden ' : ''}order-6 bg-white rounded-xl border shadow-sm p-5 mb-6`}>
 
 
 
- <h2 className="text-lg font-semibold mb-3">Verificador de inventario por antiguedad</h2>
+ <h2 className="text-lg font-semibold mb-3">Qué equipos llevan más tiempo sin venderse</h2>
 
 
 
@@ -2969,7 +2770,7 @@ Activo
 
 
 
- <div className="text-sm font-medium mb-1">15-29 dias</div>
+ <div className="text-sm font-medium mb-1">15 a 29 días</div>
 
 
 
@@ -2989,7 +2790,7 @@ Activo
 
 
 
- <span className="text-gray-500">{p.diasEnStock} dias</span>
+ <span className="text-gray-500">{p.diasEnStock} días</span>
 
 
 
@@ -3013,7 +2814,7 @@ Activo
 
 
 
- <div className="text-sm font-medium mb-1">30-59 dias</div>
+ <div className="text-sm font-medium mb-1">30 a 59 días</div>
 
 
 
@@ -3033,7 +2834,7 @@ Activo
 
 
 
- <span className="text-gray-500">{p.diasEnStock} dias</span>
+ <span className="text-gray-500">{p.diasEnStock} días</span>
 
 
 
@@ -3057,7 +2858,7 @@ Activo
 
 
 
- <div className="text-sm font-medium mb-1">60+ dias</div>
+ <div className="text-sm font-medium mb-1">Más de 60 días</div>
 
 
 
@@ -3077,7 +2878,7 @@ Activo
 
 
 
- <span className="text-gray-500">{p.diasEnStock} dias</span>
+ <span className="text-gray-500">{p.diasEnStock} días</span>
 
 
 
@@ -3121,28 +2922,28 @@ Activo
 
 
 
- <div className={`${tab !== 'economico' ? 'hidden ' : ''}order-1 bg-white rounded-xl border shadow-sm p-5 mb-6`}>
+ <div id="eco-meses" className={`${tab !== 'economico' || !detalle ? 'hidden ' : ''}order-1 bg-white rounded-xl border shadow-sm p-5 mb-6`}>
 
 
 
- <div className="flex flex-col gap-3 mb-3 lg:flex-row lg:items-start lg:justify-between">
+ <div className="mb-4 flex flex-col gap-3">
  <div>
  <h2 className="text-lg font-semibold">Ventas y margen por mes{ventasMargenYear ? ` - ${ventasMargenYear}` : ''}</h2>
- <div className="mt-0.5 text-xs text-slate-500">
+ <div className="mt-0.5 text-sm text-slate-500">
  Promedio calculado sobre {ventasMargenPromedios.meses} {ventasMargenPromedios.meses === 1 ? 'mes culminado' : 'meses culminados'}{ventasMargenYear ? ' del año seleccionado' : ' de todo el historial'}. El mes en curso no se incluye en los promedios.
  </div>
  </div>
- <div className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 sm:grid-cols-3 xl:grid-cols-6 xl:min-w-[900px]">
+ <div className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600 sm:grid-cols-3 xl:grid-cols-6">
  <div>
- <div className="font-medium text-slate-500">Compras promedio</div>
+ <div className="font-medium text-slate-500">Equipos comprados</div>
  <div className="mt-1 text-sm font-semibold text-slate-900">{ventasMargenPromedios.compras.toFixed(2)}</div>
  </div>
  <div>
- <div className="font-medium text-slate-500">Ventas promedio</div>
+ <div className="font-medium text-slate-500">Equipos vendidos</div>
  <div className="mt-1 text-sm font-semibold text-slate-900">{ventasMargenPromedios.ventas.toFixed(2)}</div>
  </div>
  <div>
- <div className="font-medium text-slate-500">Gasto promedio</div>
+ <div className="font-medium text-slate-500">Compras S/ promedio</div>
  <div className="mt-1 text-sm font-semibold text-slate-900"><Currency v={ventasMargenPromedios.gasto} /></div>
  </div>
  <div>
@@ -3154,13 +2955,13 @@ Activo
  <div className="mt-1 text-sm font-semibold text-slate-900"><Currency v={ventasMargenPromedios.ganancia} /></div>
  </div>
  <div>
- <div className="font-medium text-slate-500">Margenes promedio</div>
+ <div className="font-medium text-slate-500">Margen promedio</div>
  <div className="mt-1 flex items-center gap-2 text-sm font-semibold text-slate-900">
  <Percent v={ventasMargenPromedios.utilidad} />
  <span className="text-slate-400">/</span>
  <Percent v={ventasMargenPromedios.markup} />
  </div>
- <div className="mt-0.5 text-[11px] text-slate-500">Utilidad / Markup</div>
+ <div className="mt-0.5 text-[11px] text-slate-500">Margen / Markup</div>
  </div>
  </div>
  </div>
@@ -3184,13 +2985,13 @@ Activo
 
  <th className="py-1">Ventas</th>
 
- <th className="py-1">Gastos</th>
+ <th className="py-1">Gastado en compras</th>
 
 
 
- <th className="py-1">Ingresos</th>
+ <th className="py-1">Vendido (S/)</th>
 
- <th className="py-1">% vendido sobre gasto</th>
+ <th className="py-1">Ventas / compras</th>
 
 
 
@@ -3198,7 +2999,7 @@ Activo
 
 
 
- <th className="py-1">Margenes (Utilidad / Markup)</th>
+ <th className="py-1">Margen / Markup</th>
 
 
 
@@ -3223,7 +3024,7 @@ Activo
 
 
  <td className="py-1">
- {m.month}
+ {periodoLegible(m.month)}
  {m.month === `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}` && (
  <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">En curso</span>
  )}
@@ -3252,7 +3053,7 @@ Activo
 
 
 
- <td className="py-1">{(() => { const ingresos = Number(m.ingresos || 0); const ganancia = Number(m.ganancia || 0); const costo = ingresos - ganancia; const utilidad = ingresos > 0 ? (ganancia / ingresos) * 100 : 0; const markup = costo > 0 ? (ganancia / costo) * 100 : 0; return (<span className="flex items-center gap-2"><Percent v={utilidad} /><span className="text-gray-400">/</span><Percent v={markup} /></span>); })()}</td>
+ <td className="py-1">{(() => { const ingresos = Number(m.ingresosConCosto ?? m.ingresos ?? 0); const ganancia = Number(m.ganancia || 0); const costo = ingresos - ganancia; const utilidad = ingresos > 0 ? (ganancia / ingresos) * 100 : 0; const markup = costo > 0 ? (ganancia / costo) * 100 : 0; return (<span className="flex items-center gap-2"><Percent v={utilidad} /><span className="text-gray-400">/</span><Percent v={markup} /></span>); })()}</td>
 
 
 
@@ -3272,24 +3073,24 @@ Activo
  </div>
 
  <div className="mt-8 border-t border-slate-200 pt-6">
- <div className="flex flex-col gap-3 mb-3 lg:flex-row lg:items-start lg:justify-between">
+ <div className="mb-4 flex flex-col gap-3">
  <div>
  <h2 className="text-lg font-semibold">Ventas y margen por año</h2>
- <div className="mt-0.5 text-xs text-slate-500">
+ <div className="mt-0.5 text-sm text-slate-500">
  Registro anual completo y promedio de {ventasMargenYearPromedios.years} {ventasMargenYearPromedios.years === 1 ? 'año registrado' : 'años registrados'}.
  </div>
  </div>
- <div className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 sm:grid-cols-3 xl:grid-cols-6 xl:min-w-[900px]">
+ <div className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600 sm:grid-cols-3 xl:grid-cols-6">
  <div>
- <div className="font-medium text-slate-500">Compras promedio anual</div>
+ <div className="font-medium text-slate-500">Equipos comprados</div>
  <div className="mt-1 text-sm font-semibold text-slate-900">{ventasMargenYearPromedios.compras.toFixed(2)}</div>
  </div>
  <div>
- <div className="font-medium text-slate-500">Ventas promedio anual</div>
+ <div className="font-medium text-slate-500">Equipos vendidos</div>
  <div className="mt-1 text-sm font-semibold text-slate-900">{ventasMargenYearPromedios.ventas.toFixed(2)}</div>
  </div>
  <div>
- <div className="font-medium text-slate-500">Gasto promedio anual</div>
+ <div className="font-medium text-slate-500">Compras S/ promedio anual</div>
  <div className="mt-1 text-sm font-semibold text-slate-900"><Currency v={ventasMargenYearPromedios.gasto} /></div>
  </div>
  <div>
@@ -3301,13 +3102,13 @@ Activo
  <div className="mt-1 text-sm font-semibold text-slate-900"><Currency v={ventasMargenYearPromedios.ganancia} /></div>
  </div>
  <div>
- <div className="font-medium text-slate-500">Márgenes promedio anual</div>
+ <div className="font-medium text-slate-500">Margen promedio anual</div>
  <div className="mt-1 flex items-center gap-2 text-sm font-semibold text-slate-900">
  <Percent v={ventasMargenYearPromedios.utilidad} />
  <span className="text-slate-400">/</span>
  <Percent v={ventasMargenYearPromedios.markup} />
  </div>
- <div className="mt-0.5 text-[11px] text-slate-500">Utilidad / Markup</div>
+ <div className="mt-0.5 text-[11px] text-slate-500">Margen / Markup</div>
  </div>
  </div>
  </div>
@@ -3322,16 +3123,16 @@ Activo
  <th className="py-1">Año</th>
  <th className="py-1">Compras</th>
  <th className="py-1">Ventas</th>
- <th className="py-1">Gastos</th>
- <th className="py-1">Ingresos</th>
- <th className="py-1">% vendido sobre gasto</th>
+ <th className="py-1">Gastado en compras</th>
+ <th className="py-1">Vendido (S/)</th>
+ <th className="py-1">Ventas / compras</th>
  <th className="py-1">Ganancia</th>
- <th className="py-1">Márgenes (Utilidad / Markup)</th>
+ <th className="py-1">Margen / Markup</th>
  </tr>
  </thead>
  <tbody>
  {ventasMargenYearRows.map((row) => {
- const ingresos = Number(row.ingresos || 0);
+ const ingresos = Number(row.ingresosConCosto ?? row.ingresos ?? 0);
  const ganancia = Number(row.ganancia || 0);
  const costo = ingresos - ganancia;
  const utilidad = ingresos > 0 ? (ganancia / ingresos) * 100 : 0;
@@ -3373,15 +3174,15 @@ Activo
  </div>
  )}
 
-{tab === 'ganancias' && (
+{detalle && tab === 'ganancias' && (
  <div className="bg-white rounded-xl border shadow-sm p-5 mb-6">
- <h2 className="text-lg font-semibold mb-3">Resumen de ganancias</h2>
+ <h2 className="text-lg font-semibold mb-3">Totales y promedio por mes</h2>
  {(() => {
  const valueWithAvg = (total, avg) => (
  <div className="flex items-end justify-between gap-4">
  <span><Currency v={total} /></span>
  <span className="text-right text-sm font-medium text-gray-500 leading-tight">
- Prom.
+ Promedio al mes
  <span className="block text-lg text-gray-800"><Currency v={avg} /></span>
  </span>
  </div>
@@ -3432,7 +3233,7 @@ Activo
  sub={
  yearlyError
  ? <span className="text-red-600">{yearlyError}</span>
- : <span>Utilidad prom.: <Percent v={promedioUtilidad} /> - Markup prom.: <Percent v={promedioMarkup} /> - Meses con ganancia: {mesesConGanancia}</span>
+ : <span>Margen prom.: <Percent v={promedioUtilidad} /> - Markup prom.: <Percent v={promedioMarkup} /> - Meses con ganancia: {mesesConGanancia}</span>
  }
  />
  </div>
@@ -3469,8 +3270,8 @@ Activo
  value={monthKey ? <Currency v={monthGanancia} /> : valueWithAvg(totalGanancia, promedioGananciaMensualNormal)}
  sub={
  monthKey
- ? <span>Utilidad: <Percent v={monthUtilidad} /> - Markup: <Percent v={monthMarkup} /></span>
- : <span>Utilidad prom.: <Percent v={promedioUtilidad} /> - Markup prom.: <Percent v={promedioMarkup} /> - {mesesConGanancia} meses</span>
+ ? <span>Margen: <Percent v={monthUtilidad} /> - Markup: <Percent v={monthMarkup} /></span>
+ : <span>Margen prom.: <Percent v={promedioUtilidad} /> - Markup prom.: <Percent v={promedioMarkup} /> - {mesesConGanancia} meses</span>
  }
  />
  </div>
@@ -3480,8 +3281,8 @@ Activo
  </div>
  )}
 
- {tab === 'ganancias' && (
- <div className="mb-6">
+ {detalle && tab === 'ganancias' && (
+ <div id="gan-comparar" className="mb-6 scroll-mt-4">
  <ProfitComparison
  from={compareRange.from}
  to={compareRange.to}
@@ -3492,7 +3293,7 @@ Activo
  </div>
  )}
 
- {tab === 'ganancias' && (
+ {detalle && tab === 'ganancias' && (
  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
  <ProfitTimeSeries from={profitRange.from} to={profitRange.to} filters={profitFilters} />
  <IncomeCostProfitChart from={profitRange.from} to={profitRange.to} filters={profitFilters} />
@@ -3506,11 +3307,22 @@ Activo
 
 
 
- <div className={`${tab !== 'economico' ? 'hidden ' : ''}order-7 bg-white rounded-xl border shadow-sm p-5 mb-6`}>
+ <div id="eco-logistica" className={`${tab !== 'economico' || !detalle ? 'hidden ' : ''}order-7 bg-white rounded-xl border shadow-sm p-5 mb-6`}>
 
 
 
- <h2 className="text-lg font-semibold mb-3">Logistica</h2>
+ <h2 className="text-lg font-semibold mb-3">Cuánto demora cada etapa</h2>
+ <p className="-mt-2 mb-4 text-sm text-slate-500">Días promedio desde que compras hasta que vendes. Te dice en qué tramo se pierde tiempo.</p>
+ {data.logistica?.paquetesPerdidos && (
+  <div className={`mb-4 rounded-lg border p-3 text-sm ${Number(data.logistica.paquetesPerdidos.perdidos) > 0 ? 'border-rose-200 bg-rose-50 text-rose-900' : 'border-slate-200 bg-slate-50 text-slate-700'}`} data-testid="paquetes-perdidos">
+   <div className="font-medium">Paquetes perdidos (nunca entregados): {data.logistica.paquetesPerdidos.rate}%</div>
+   <div>
+    {data.logistica.paquetesPerdidos.perdidos} de {data.logistica.paquetesPerdidos.total} equipos comprados
+    {' · '}Reembolsados: {data.logistica.paquetesPerdidos.reembolsados} ({data.logistica.paquetesPerdidos.rateReembolsados}%)
+    {' · '}Sin reembolso: {data.logistica.paquetesPerdidos.sinReembolso}
+   </div>
+  </div>
+ )}
 
 
 
@@ -3522,35 +3334,15 @@ Activo
 
 
 
- <div className="text-sm font-medium mb-2">Tiempo compra ? recepcion</div>
+ <div className="text-sm font-medium mb-2">De la compra a Eshopex</div>
 
 
 
- <div className="text-sm text-gray-700">Promedio: {data.logistica?.compraARecepcion?.mean ?? '-'} dias</div>
+ <div className="text-sm text-gray-700">Promedio: {data.logistica?.compraARecepcion?.mean ?? '-'} días</div>
 
 
 
- <div className="text-sm text-gray-700">Mediana: {data.logistica?.compraARecepcion?.median ?? '-'} dias</div>
-
-
-
- </div>
-
-
-
- <div>
-
-
-
- <div className="text-sm font-medium mb-2">Tiempo compra ? recojo</div>
-
-
-
- <div className="text-sm text-gray-700">Promedio: {data.logistica?.compraARecogido?.mean ?? '-'} dias</div>
-
-
-
- <div className="text-sm text-gray-700">Mediana: {data.logistica?.compraARecogido?.median ?? '-'} dias</div>
+ <div className="text-sm text-gray-700">Mediana: {data.logistica?.compraARecepcion?.median ?? '-'} días</div>
 
 
 
@@ -3562,35 +3354,15 @@ Activo
 
 
 
- <div className="text-sm font-medium mb-2">Tiempo recepcion ? recojo</div>
+ <div className="text-sm font-medium mb-2">De la compra a tus manos</div>
 
 
 
- <div className="text-sm text-gray-700">Promedio: {data.logistica?.recepcionARecogido?.mean ?? '-'} dias</div>
+ <div className="text-sm text-gray-700">Promedio: {data.logistica?.compraARecogido?.mean ?? '-'} días</div>
 
 
 
- <div className="text-sm text-gray-700">Mediana: {data.logistica?.recepcionARecogido?.median ?? '-'} dias</div>
-
-
-
- </div>
-
-
-
- <div>
-
-
-
- <div className="text-sm font-medium mb-2">Tiempo recojo ? venta</div>
-
-
-
- <div className="text-sm text-gray-700">Promedio: {data.logistica?.recogidoAVenta?.mean ?? '-'} dias</div>
-
-
-
- <div className="text-sm text-gray-700">Mediana: {data.logistica?.recogidoAVenta?.median ?? '-'} dias</div>
+ <div className="text-sm text-gray-700">Mediana: {data.logistica?.compraARecogido?.median ?? '-'} días</div>
 
 
 
@@ -3602,15 +3374,55 @@ Activo
 
 
 
- <div className="text-sm font-medium mb-2">Tiempo compra ? venta</div>
+ <div className="text-sm font-medium mb-2">De Eshopex a tus manos</div>
 
 
 
- <div className="text-sm text-gray-700">Promedio: {data.logistica?.compraAVenta?.mean ?? '-'} dias</div>
+ <div className="text-sm text-gray-700">Promedio: {data.logistica?.recepcionARecogido?.mean ?? '-'} días</div>
 
 
 
- <div className="text-sm text-gray-700">Mediana: {data.logistica?.compraAVenta?.median ?? '-'} dias</div>
+ <div className="text-sm text-gray-700">Mediana: {data.logistica?.recepcionARecogido?.median ?? '-'} días</div>
+
+
+
+ </div>
+
+
+
+ <div>
+
+
+
+ <div className="text-sm font-medium mb-2">De tus manos a la venta</div>
+
+
+
+ <div className="text-sm text-gray-700">Promedio: {data.logistica?.recogidoAVenta?.mean ?? '-'} días</div>
+
+
+
+ <div className="text-sm text-gray-700">Mediana: {data.logistica?.recogidoAVenta?.median ?? '-'} días</div>
+
+
+
+ </div>
+
+
+
+ <div>
+
+
+
+ <div className="text-sm font-medium mb-2">De la compra a la venta</div>
+
+
+
+ <div className="text-sm text-gray-700">Promedio: {data.logistica?.compraAVenta?.mean ?? '-'} días</div>
+
+
+
+ <div className="text-sm text-gray-700">Mediana: {data.logistica?.compraAVenta?.median ?? '-'} días</div>
 
 
 
@@ -3626,7 +3438,7 @@ Activo
 
 
 
- <h3 className="text-md font-semibold mb-2">Promedios por tipo</h3>
+ <h3 className="text-md font-semibold mb-2">Días promedio por tipo de producto</h3>
 
 
 
@@ -3650,23 +3462,23 @@ Activo
 
 
 
- <th className="py-1">Compra / Recepcion</th>
+ <th className="py-1">Compra a Eshopex</th>
 
 
 
- <th className="py-1">Compra / Recojo</th>
+ <th className="py-1">Compra a tus manos</th>
 
 
 
- <th className="py-1">Recepcion / Recojo</th>
+ <th className="py-1">Eshopex a tus manos</th>
 
 
 
- <th className="py-1">Recojo / Venta</th>
+ <th className="py-1">Tus manos a venta</th>
 
 
 
- <th className="py-1">Compra / Venta</th>
+ <th className="py-1">Compra a venta</th>
 
 
 
@@ -3690,7 +3502,7 @@ Activo
 
 
 
- <td className="py-1">{r.tipo}</td>
+ <td className="py-1">{productAnalysisTypeLabel(r.tipo)}</td>
 
 
 
@@ -3746,7 +3558,7 @@ Activo
 
 
 
- <div className="text-sm font-medium mb-2">Tardios por transportista</div>
+ <div className="text-sm font-medium mb-2">Entregas tarde por transportista</div>
 
 
 
@@ -3770,11 +3582,11 @@ Activo
 
 
 
- <th className="py-1">Tardios %</th>
+ <th className="py-1">Llegan tarde</th>
 
 
 
- <th className="py-1">Mediana dias</th>
+ <th className="py-1">Días (mediana)</th>
 
 
 
@@ -3838,7 +3650,7 @@ Activo
 
 
 
- <div className="text-sm font-medium mb-2">Desempeno por casillero</div>
+ <div className="text-sm font-medium mb-2">Entregas tarde por casillero</div>
 
 
 
@@ -3862,11 +3674,11 @@ Activo
 
 
 
- <th className="py-1">Tardios %</th>
+ <th className="py-1">Llegan tarde</th>
 
 
 
- <th className="py-1">Mediana dias</th>
+ <th className="py-1">Días (mediana)</th>
 
 
 
@@ -3942,7 +3754,7 @@ Activo
 
 
 
- <div className={`${tab !== 'economico' ? 'hidden ' : ''}order-5 grid grid-cols-1 md:grid-cols-2 gap-6 mb-10`}>
+ <div id="eco-alertas" className={`${tab !== 'economico' || !detalle ? 'hidden ' : ''}order-5 grid grid-cols-1 md:grid-cols-2 gap-6 mb-10`}>
 
 
 
@@ -3950,7 +3762,7 @@ Activo
 
 
 
- <h2 className="text-lg font-semibold mb-3">Alertas: margen bajo</h2>
+ <h2 className="text-lg font-semibold mb-3">Ventas con poca ganancia</h2>
 
 
 
@@ -3994,7 +3806,7 @@ Activo
 
 
 
- <h2 className="text-lg font-semibold mb-3">Alertas: transito prolongado</h2>
+ <h2 className="text-lg font-semibold mb-3">Envíos que demoran demasiado</h2>
 
 
 
@@ -4010,11 +3822,11 @@ Activo
 
 
 
- <span>#{p.productoId} {p.display || p.tipo} {p.estado}</span>
+ <span>#{p.productoId} {p.display || p.tipo} · {String(p.estado || '').replace(/_/g, ' ')}</span>
 
 
 
- <span className="text-gray-500">{p.dias} dias</span>
+ <span className="text-gray-500">{p.dias} días</span>
 
 
 
@@ -4050,6 +3862,9 @@ Activo
 
 
 
+ {!detalle && ['resumen', 'economico', 'ganancias'].includes(tab) && (
+ <button type="button" onClick={() => cambiarDetalle(true)} className="mb-10 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50">Ver todos los números</button>
+ )}
  {/* Analisis de productos (MacBook) */}
 
 
@@ -4062,7 +3877,7 @@ Activo
 
 
 
- <h2 className="text-lg font-semibold mb-4">Analisis de productos</h2>
+ <h2 className="text-lg font-semibold mb-4">Precios por modelo</h2>
 
 
 
@@ -4300,7 +4115,7 @@ Activo
      ×
     </button>
     <div className="-mt-10 mb-5 rounded-xl border border-indigo-100 bg-gradient-to-r from-indigo-50 via-white to-emerald-50 p-4 pr-14">
-     <div className="text-xs uppercase tracking-wide text-indigo-500 font-semibold">Curvas de progresion</div>
+     <div className="text-xs uppercase tracking-wide text-indigo-500 font-semibold">Curvas de progresión</div>
      <div className="text-xl font-semibold text-gray-900">{curvaModal.title}</div>
      <div className="text-xs text-gray-600 mt-1">
       Compra real del equipo en dolares, sin envio, y precio de venta en soles. Los puntos son registros reales por fecha.
@@ -4320,7 +4135,7 @@ Activo
       <span className="text-[11px] text-gray-400">Default: mayor cantidad</span>
      </div>
      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-      <span className="text-gray-500">Presentacion:</span>
+      <span className="text-gray-500">Presentación:</span>
       {accesoriosOptions.map((opt) => (
        <button
         key={`accesorios-${opt.key}`}

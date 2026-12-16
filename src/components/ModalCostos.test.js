@@ -54,3 +54,19 @@ test('al cambiar el peso muestra la cotización y guarda sin reenviar el costo a
     valor: { peso: 2, valorProducto: 100, valorDec: 20, fechaCompra: '2026-08-01' },
   }));
 });
+
+test('una compra en Lima permite editar el precio en soles y bloquea los datos de envío', async () => {
+  api.patch.mockResolvedValue({ id: 9 });
+  render(<ModalCostos producto={{ id: 9, origen: 'compra_lima', valor: {
+    valorProducto: 400, valorDec: 0, peso: 0, costoEnvio: 0, fechaCompra: '2026-12-11',
+  } }} onSaved={jest.fn()} onClose={jest.fn()} />);
+  expect(screen.getByLabelText('Valor DEC (USD)')).toBeDisabled();
+  expect(screen.getByLabelText('Peso (kg)')).toBeDisabled();
+  expect(screen.getByLabelText('Costo de envío (S/)')).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Precio del producto (S/)'), { target: { value: '450' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+  await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/productos/9', {
+    valor: { valorProducto: 450, fechaCompra: '2026-12-11' },
+  }));
+  expect(api.get).not.toHaveBeenCalled();
+});

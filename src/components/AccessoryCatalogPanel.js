@@ -31,11 +31,15 @@ export default function AccessoryCatalogPanel({ revision, onEdit, open }) {
     catch (err) { setError(err.message); }
     finally { setLoading(false); }
   }, []);
+  // Precarga una vez para abrir el diálogo al instante.
+  useEffect(() => { load(); }, [load, revision]);
   useEffect(() => {
-    load();
+    // El diálogo cerrado sigue montado (y la vista puede quedar viva en segundo plano):
+    // sondear solo mientras está abierto para no consultar todos los accesorios cada 2 s.
+    if (open === false) return undefined;
     const timer = setInterval(() => { if (document.visibilityState !== 'hidden') load(); }, 2000);
     return () => clearInterval(timer);
-  }, [load, revision]);
+  }, [load, open]);
   const change = async (keys, seleccionado) => {
     if (!keys.length) return;
     if (seleccionado && keys.some((key) => {

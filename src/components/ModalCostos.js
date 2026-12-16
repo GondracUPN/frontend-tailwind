@@ -18,8 +18,9 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
   });
   const [manual, setManual] = useState({});
   const [quote, setQuote] = useState(null);
+  const compraLima = producto?.origen === 'compra_lima';
   const savedValue = producto?.valor;
-  const rateChanged = Boolean(savedValue && (
+  const rateChanged = Boolean(!compraLima && savedValue && (
     Number(form.peso) !== Number(savedValue.peso)
     || Number(form.valorDec) !== Number(savedValue.valorDec)
     || form.fechaCompra !== String(savedValue.fechaCompra ?? '').slice(0, 10)
@@ -80,15 +81,21 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
   };
 
   const handleSave = async () => {
+  if (compraLima && (form.valorProducto === '' || !Number.isFinite(Number(form.valorProducto)) || Number(form.valorProducto) < 0)) {
+    alert('Ingresa el precio de la compra en soles.');
+    return;
+  }
   try {
     const payload = {
       valor: {
         valorProducto: Number(form.valorProducto),
-        valorDec:       Number(form.valorDec),
-        peso:           Number(form.peso),
         fechaCompra:    form.fechaCompra,
-        ...(manual.costoEnvio ? { costoEnvio: Number(form.costoEnvio) } : {}),
-        ...(producto.envioGrupoId && manual.costoEnvioProrrateado ? { costoEnvioProrrateado: Number(form.costoEnvioProrrateado) } : {}),
+        ...(!compraLima ? {
+          valorDec: Number(form.valorDec),
+          peso: Number(form.peso),
+          ...(manual.costoEnvio ? { costoEnvio: Number(form.costoEnvio) } : {}),
+          ...(producto.envioGrupoId && manual.costoEnvioProrrateado ? { costoEnvioProrrateado: Number(form.costoEnvioProrrateado) } : {}),
+        } : {}),
       }
     };
     const updated = await api.patch(`/productos/${producto.id}`, payload);
@@ -108,14 +115,14 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
         {accessoryStock && (
           <div className="mb-4 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-900">
             <div className="font-semibold">Promedio de {purchasedUnits} unidades</div>
-            <div className="mt-1">USD {averageUsd.toFixed(2)} por unidad · S/ {averagePen.toFixed(2)} por unidad</div>
+            <div className="mt-1">{!compraLima && `USD ${averageUsd.toFixed(2)} por unidad · `}S/ {averagePen.toFixed(2)} por unidad</div>
           </div>
         )}
         <div className="space-y-4">
           {['valorProducto','valorDec','peso','fechaCompra','costoEnvio', ...(producto.envioGrupoId ? ['costoEnvioProrrateado'] : [])].map(field => (
             <div key={field}>
               <label htmlFor={`costos-${field}`} className="block font-medium mb-1">
-                {field === 'valorProducto' && 'Valor Producto ($)'}
+                {field === 'valorProducto' && (compraLima ? 'Precio del producto (S/)' : 'Valor Producto ($)')}
                 {field === 'valorDec' && 'Valor DEC (USD)'}
                 {field === 'peso' && 'Peso (kg)'}
                 {field === 'fechaCompra' && 'Fecha de Compra'}
@@ -125,8 +132,9 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
               <input
                 id={`costos-${field}`}
                 type={field==='fechaCompra' ? 'date' : field==='tracking' ? 'text' : 'number'}
-                className="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                className="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-gray-100 disabled:text-gray-500"
                 value={shippingValue(field)}
+                disabled={compraLima && (field === 'valorDec' || field === 'peso' || SHIPPING_FIELDS.includes(field))}
                 placeholder={SHIPPING_FIELDS.includes(field) && rateChanged ? 'Se calcula al guardar' : undefined}
                 onChange={e => onChange(field, e.target.value)}
               />

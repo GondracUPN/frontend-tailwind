@@ -54,10 +54,11 @@ export function Cifra({ label, value, hint, tone, onClick, extra }) {
   const color = tone === 'bad' ? 'text-red-700' : tone === 'good' ? 'text-emerald-700' : 'text-slate-950';
   const Tag = onClick ? 'button' : 'div';
   return (
-    <Tag type={onClick ? 'button' : undefined} onClick={onClick} title={hint}
+    <Tag type={onClick ? 'button' : undefined} onClick={onClick}
       className={`min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left ${onClick ? 'hover:border-slate-400 hover:shadow-sm' : ''}`}>
-      <span className="block truncate text-xs font-medium text-slate-500">{label}</span>
-      <strong className={`mt-1 block truncate text-lg tabular-nums ${color}`}>{value}</strong>
+      <span className="block text-sm font-medium text-slate-600">{label}</span>
+      <strong className={`mt-1 block break-words text-lg tabular-nums ${color}`}>{value}</strong>
+      {hint && <span className="mt-0.5 block text-xs text-slate-500">{hint}</span>}
       {extra && <span className="mt-0.5 block text-xs text-slate-500">{extra}</span>}
     </Tag>
   );
@@ -69,7 +70,7 @@ export function Seccion({ title, subtitle, actions, children }) {
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="text-base font-semibold text-slate-950">{title}</h3>
-          {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
+          {subtitle && <p className="mt-0.5 max-w-3xl text-sm text-slate-500">{subtitle}</p>}
         </div>
         {actions}
       </div>

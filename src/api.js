@@ -75,7 +75,7 @@ async function request(path, opts = {}) {
 }
 
 async function writeRequest(p, opts) {
-  const readOnly = opts.method === 'POST' && ['/ventas/ultimas', '/ventas/adelantos/ultimos', '/ventas/adelantos/resumen'].includes(p);
+  const readOnly = opts.method === 'POST' && ['/ventas/ultimas', '/ventas/adelantos/ultimos', '/ventas/adelantos/resumen', '/ventas/accesorios/cotizar'].includes(p);
   if (readOnly) return request(p, opts);
   clearApiCache();
   try { return await request(p, opts); } finally { clearApiCache(); }

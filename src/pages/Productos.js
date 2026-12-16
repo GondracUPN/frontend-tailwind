@@ -305,6 +305,12 @@ const readCache = () => {
   }
 };
 
+// "Deuda J": inicial del cliente para reconocer de quién es la deuda.
+const etiquetaDeuda = (venta) => {
+  const inicial = String(venta?.clienteNombre || '').trim().charAt(0).toUpperCase();
+  return inicial ? `Deuda ${inicial}` : 'Deuda';
+};
+
 const writeCache = (productos, ventasMap, resumen, adelantosMap) => {
   try {
     setStoredValue(
@@ -2869,7 +2875,7 @@ const confirmAction = async () => {
       const venta = ventasMap[p.id] || null;
 
       // Costos
-      if (v.valorProducto != null && v.valorProducto !== '') {
+      if (v.monedaCompra !== 'PEN' && v.valorProducto != null && v.valorProducto !== '') {
         totalGastadoUSD += Number(v.valorProducto) || 0;
       }
       if (v.valorDec != null && v.valorDec !== '') {
@@ -3286,7 +3292,7 @@ const confirmAction = async () => {
                     <td className="p-2 ux-money">
                       <div className="text-sm font-semibold text-slate-900">{v.costoTotal == null ? '—' : formatDisplayMoney(v.costoTotal)}</div>
                       <div className="mt-1 text-[11px] leading-4 text-slate-500">
-                        <div title="Precio del producto en dólares">{v.valorProducto != null ? formatDisplayMoney(v.valorProducto, 'USD') : '—'}</div>
+                        {v.monedaCompra !== 'PEN' && <div title="Precio del producto en dólares">{v.valorProducto != null ? formatDisplayMoney(v.valorProducto, 'USD') : '—'}</div>}
                         <div title="Precio del producto en soles">{v.valorSoles == null ? '—' : formatDisplayMoney(v.valorSoles)}</div>
                         <div title="Costo de envío">Envío {v.costoEnvio == null ? '—' : formatDisplayMoney(v.costoEnvio)}</div>
                       </div>
@@ -3319,20 +3325,20 @@ const confirmAction = async () => {
                     </td>
                     <td className="w-56 min-w-56 p-1.5 align-middle">
                       {/* Pill/ botfn de estado: mfs grande, negrita y ??oclickable??? */}
-                      <button
+                      {p.origen === 'compra_lima' ? <span className="inline-flex rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">{label}</span> : <button
                         onClick={(e) => { e.stopPropagation(); abrirTrack(p); }}
                         className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${badgeClasses(t?.estado)}`}
                         title="Abrir tracking"
                       >
                         {iconFromEstado(t?.estado)}
                         {label}
-                      </button>
+                      </button>}
 
 
 
                       {/* Casillero mfs visible (mfs grande + negrita) */}
                       <div className="mt-0.5 whitespace-nowrap text-xs font-semibold text-gray-800">
-                        {t?.casillero ? `Casillero: ${t.casillero}` : 'Casillero: N/A'}
+                        {`Casillero: ${p.origen === 'compra_lima' ? 'Compra Lima' : t?.casillero || 'N/A'}`}
                       </div>
 
                       {/* Enlace dinfmico debajo */}
@@ -3420,7 +3426,7 @@ const confirmAction = async () => {
                           disabled = false;
                         }
                         if (venta) {
-                          text = Number(venta.deudaCliente) > 0 ? 'Deuda' : 'Vendido';
+                          text = Number(venta.deudaCliente) > 0 ? etiquetaDeuda(venta) : 'Vendido';
                           className = Number(venta.deudaCliente) > 0 ? 'bg-amber-100 text-amber-800 hover:bg-amber-200' : 'bg-slate-100 text-slate-700 hover:bg-slate-200';
                           disabled = false;
                         }
@@ -4619,7 +4625,7 @@ const confirmAction = async () => {
                           {venta ? (
                             <span className="inline-flex flex-wrap gap-1 items-center">
                               <span className="px-2 py-1 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs">
-                                {Number(venta.deudaCliente) > 0 ? 'Deuda' : 'Vendido'}
+                                {Number(venta.deudaCliente) > 0 ? etiquetaDeuda(venta) : 'Vendido'}
                               </span>
                               <span>{ventaNombre || '-'}</span>
                             </span>
@@ -4629,7 +4635,7 @@ const confirmAction = async () => {
                         </td>
                         <td className="p-2">
                           <div>{(t?.trackingUsa || '').trim() || '-'}</div>
-                          <div className="text-xs text-gray-500">{t?.casillero || '-'}</div>
+                          <div className="text-xs text-gray-500">{p.origen === 'compra_lima' ? 'Compra Lima' : t?.casillero || '-'}</div>
                         </td>
                         <td className="p-2">
                           <span className={`px-2 py-1 rounded text-xs border ${
