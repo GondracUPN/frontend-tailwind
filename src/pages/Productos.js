@@ -2915,7 +2915,7 @@ const confirmAction = async () => {
       totalVentaSoles: fmtSoles(totalVentaSoles),
       gananciaSoles: fmtSoles(gananciaSoles),
     };
-  }, [productos, ventasMap, resumenVista, getMontoVentaSoles, toNumber]);
+  }, [productos, ventasMap, resumenVista, getMontoVentaSoles]);
 
 
 
