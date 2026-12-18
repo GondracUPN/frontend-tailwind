@@ -19,10 +19,10 @@ const CASILLEROS = {
 };
 const DEC_SHIPPING_ADDRESS = {
   street: "2323 NW 82nd Ave",
-  cityStateZip: "Doral, Florida 33122-1512",
+  cityStateZip: "Doral, Florida 33122-2702",
   country: "United States",
   amazonStreet: "2323 NW 82ND AVE",
-  amazonCityStateZip: "DORAL, FL 33122-1512",
+  amazonCityStateZip: "DORAL, FL 33122-2702",
 };
 function casilleroCodeFor(casilleroKey) {
   const raw = String(CASILLEROS[casilleroKey] || "").trim();
@@ -599,7 +599,7 @@ function buildModalContentHTML({
                     <div class="section-data-items">
                       <p><span class="textual-display"><span class="eui-textual-display"><span class="eui-text-span"><span>${shipName}</span></span></span></span></p>
                       <p><span class="textual-display"><span class="eui-textual-display"><span class="eui-text-span"><span>${DEC_SHIPPING_ADDRESS.street}</span></span><span class="eui-text-span"><span>, </span></span><span class="eui-text-span"><span>${shipSuite}</span></span></span></span></p>
-                      <p><span class="textual-display"><span class="eui-textual-display"><span class="eui-text-span"><span>Doral</span></span><span class="eui-text-span"><span>, </span></span><span class="eui-text-span"><span>Florida</span></span><span class="eui-text-span"><span> </span></span><span class="eui-text-span"><span>33122-1512</span></span></span></span></p>
+                      <p><span class="textual-display"><span class="eui-textual-display"><span class="eui-text-span"><span>Doral</span></span><span class="eui-text-span"><span>, </span></span><span class="eui-text-span"><span>Florida</span></span><span class="eui-text-span"><span> </span></span><span class="eui-text-span"><span>33122-2702</span></span></span></span></p>
                       <p><span class="textual-display"><span class="eui-textual-display"><span class="eui-text-span"><span>${DEC_SHIPPING_ADDRESS.country}</span></span></span></span></p>
                     </div>
                   </div>
