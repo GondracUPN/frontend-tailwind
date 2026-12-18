@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import api from '../api';
+import { groupCompatibleModels } from '../utils/compatibleModels';
 
 const families = { iphone: 'iPhone', ipad: 'iPad', macbook: 'MacBook' };
 const rangeOrder = ['Normal', 'Air', 'Pro', 'Pro Max', 'Mini', 'Plus', 'E', 'Duo', 'Neo'];
@@ -7,9 +8,10 @@ const screenSize = (model) => model.screen || 'Sin tamaño registrado';
 const iphoneSeries = (model) => model.series || model.label.match(/^iPhone\s+(\d+)/i)?.[1] || model.range;
 const normalize = (value) => String(value).trim().toLowerCase().replace(/[″"]/g, '').replace(/(\d),(\d)/g, '$1.$2');
 const modelFamily = (value) => normalize(value).match(/^(iphone|ipad|macbook)\b/)?.[1];
+const sameModels = (a, b) => a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|');
 const input = 'mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2';
 
-export default function AccessoryCompatibility({ value, onChange, disabled = false }) {
+export default function AccessoryCompatibility({ value, onChange, disabled = false, nombre = '' }) {
   const [family, setFamily] = useState(() => {
     const first = modelFamily(value[0]);
     return !value.length ? '' : first && value.every((item) => modelFamily(item) === first) ? first : 'otro';
@@ -22,6 +24,43 @@ export default function AccessoryCompatibility({ value, onChange, disabled = fal
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const usesCatalog = Boolean(families[family]);
+  const [suggested, setSuggested] = useState([]);
+  // Última lista puesta automáticamente: solo esa se reemplaza al cambiar el nombre.
+  const automatic = useRef([]);
+  const current = useRef(null);
+  current.current = { value, onChange };
+
+  const applySuggestion = (models) => {
+    automatic.current = models;
+    current.current.onChange(models);
+    setFamily(models.length ? modelFamily(models[0]) || '' : '');
+    setSeries('');
+    setRange('');
+    setSize('');
+    setManual('');
+  };
+  const applyRef = useRef(null);
+  applyRef.current = applySuggestion;
+
+  // Apple Pencil, Magic Keyboard…: el backend reconoce el nombre y devuelve los modelos oficiales.
+  useEffect(() => {
+    const name = String(nombre).trim();
+    let active = true;
+    const receive = (models) => {
+      if (!active) return;
+      setSuggested(models);
+      const selection = current.current.value;
+      const untouched = !selection.length || sameModels(selection, automatic.current);
+      if (untouched && !sameModels(selection, models)) applyRef.current(models);
+    };
+    if (!/pencil|keyboard/i.test(name)) { receive([]); return undefined; }
+    const timer = setTimeout(() => {
+      api.get(`/apple-catalog/accessory-suggestion?nombre=${encodeURIComponent(name)}`, { maxAgeMs: 600000 })
+        .then((result) => receive(Array.isArray(result?.modelos) ? result.modelos : []))
+        .catch(() => {});
+    }, 350);
+    return () => { active = false; clearTimeout(timer); };
+  }, [nombre]);
 
   useEffect(() => {
     if (!usesCatalog || catalog) return;
@@ -70,6 +109,9 @@ export default function AccessoryCompatibility({ value, onChange, disabled = fal
 
   return <fieldset disabled={disabled} className="min-w-0 space-y-2 text-sm font-medium text-slate-700 sm:col-span-2">
     <legend>Modelos compatibles (opcional)</legend>
+    {suggested.length > 0 && (sameModels(value, suggested)
+      ? <p role="status" className="font-normal text-emerald-700">Completado con la compatibilidad oficial de Apple. Puedes quitar o agregar modelos.</p>
+      : <button type="button" className="text-indigo-700 underline" onClick={() => applySuggestion(suggested)}>Usar compatibilidad oficial de Apple ({suggested.length} modelos)</button>)}
     <div className={`grid gap-2 ${isIphone ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
       <label className="block">Familia compatible
         <select className={input} value={family} onChange={(event) => changeFamily(event.target.value)}>
@@ -117,9 +159,13 @@ export default function AccessoryCompatibility({ value, onChange, disabled = fal
     </label>}
     {usesCatalog && <>
       <div className="flex flex-wrap gap-1.5">
-        {value.map((label) => <button key={label} type="button" aria-label={`Quitar ${label}`}
-          onClick={() => onChange(value.filter((item) => item !== label))}
-          className="rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-indigo-800">{label} ×</button>)}
+        {groupCompatibleModels(value).map(({ base, items }) => <div key={items[0].model}
+          className="flex flex-wrap items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-indigo-800">
+          {items[0].variant && <span>{base}</span>}
+          {items.map(({ model, variant }) => <button key={model} type="button" aria-label={`Quitar ${model}`} title={`Quitar ${model}`}
+            onClick={() => onChange(value.filter((item) => item !== model))}
+            className="rounded px-1 hover:bg-indigo-100">{variant || base} ×</button>)}
+        </div>)}
       </div>
       {(isIphone ? iphoneReady : size) && <fieldset>
         <legend className="mb-1">Modelos</legend>

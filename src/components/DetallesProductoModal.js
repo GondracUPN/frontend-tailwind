@@ -10,6 +10,7 @@ import { commercialSpecs } from '../utils/commercialSpecs';
 import { formatAppleWatchName } from '../utils/productName';
 import FormProductoOtro from './formParts/FormProductoOtro';
 import FormProductoAccessory from './formParts/FormProductoAccessory';
+import { summarizeCompatibleModels } from '../utils/compatibleModels';
 import api from '../api';
 import { getProductos } from '../services/productosStore';
 import { enqueueOperation } from '../services/backgroundOps';
@@ -37,7 +38,7 @@ const pedidoClientFromSeller = (seller) => {
   return match?.[1] ? match[1].trim() : '';
 };
 
-export default function DetallesProductoModal({ producto, venta, productosAll = [], onClose, onSaved, onSaveOutside, onVentaAnulada }) {
+export default function DetallesProductoModal({ producto, venta, productosAll = [], onClose, onSaved, onSaveOutside, onVentaAnulada, onReembolsoChanged }) {
   // ----- 1. Estado e inicializacion -----
   const [isEditing, setIsEditing] = useState(false);
   const [form, setForm] = useState({
@@ -281,7 +282,7 @@ export default function DetallesProductoModal({ producto, venta, productosAll = 
                         <span className="capitalize">
                           {k.replace(/([A-Z])/g, ' $1')}:
                         </span>{' '}
-                        {Array.isArray(v) ? v.join(', ') : v}
+                        {k === 'modelosCompatibles' ? summarizeCompatibleModels(v) : Array.isArray(v) ? v.join(', ') : v}
                       </li>
                     ))}
                 </ul>
@@ -344,7 +345,7 @@ export default function DetallesProductoModal({ producto, venta, productosAll = 
                 )}
                 <details className="rounded-xl border border-slate-200 p-3" open={Boolean(producto.cierreMotivo)}>
                   <summary className="cursor-pointer text-sm font-semibold text-slate-900">Reclamos</summary>
-                  <div className="mt-3"><ReembolsosProducto producto={producto}
+                  <div className="mt-3"><ReembolsosProducto producto={producto} onChanged={onReembolsoChanged}
                     clientePedido={venta?.id ? (pedidoClientFromSeller(venta?.vendedor) || pedidoClientFromSeller(producto.vendedor)) : ''} /></div>
                 </details>
               </div>

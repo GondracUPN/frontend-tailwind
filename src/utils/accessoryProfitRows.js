@@ -31,7 +31,7 @@ export function accessoryProfitRows(sales, nameForProduct) {
     group.units += Math.max(0, Number(sale.cantidad || 1) - Number(sale.cantidadDevuelta || 0));
     if (sale.costoPendiente) group.pendingCount += 1;
     else group.cost += Number(sale.costoVendido ?? (Number(sale.precioVenta || 0) - Number(sale.ganancia || 0))) * share;
-    group.revenue += (Number(sale.precioVenta || 0) - Number(sale.precioDevuelto || 0)) * share;
+    group.revenue += (Number(sale.precioVenta || 0) - Number(sale.precioDevuelto || 0)) * share + Number(sale.__ajuste || 0);
     group.sales.push(sale);
   }
   return [...groups.values()].map((group) => ({ ...group, profit: group.pendingCount ? null : group.revenue - group.cost,

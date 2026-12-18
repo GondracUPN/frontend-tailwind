@@ -384,3 +384,14 @@ test('muestra solo los datos correspondientes a iPhone y Apple Watch', async () 
   expect(within(ipad).getByText('Almacenamiento:')).toHaveTextContent('256 GB');
   expect(within(ipad).queryByText('SSD:')).not.toBeInTheDocument();
 });
+
+test('descuenta del costo el reembolso parcial del equipo, también con TC manual', () => {
+  render(<ModalCalculadora producto={{ id: 900, tipo: 'macbook', detalle: {},
+    valor: { valorProducto: 1329, valorSoles: 4917.3, costoEnvio: 123.57, costoTotal: 5040.87 },
+    reembolsoParcial: { usd: 100 } }} onClose={jest.fn()} />);
+  expect(screen.getByText('Reembolso (US$):').parentElement).toHaveTextContent('$ 100.00');
+  expect(screen.getByText('Valor (US$):').parentElement).toHaveTextContent('$ 1229.00');
+  expect(screen.getByText('Costo usado:').parentElement).toHaveTextContent('S/ 4670.87');
+  fireEvent.change(screen.getByLabelText(/tipo de cambio|TC/i), { target: { value: '3.5' } });
+  expect(screen.getByText('Costo usado:').parentElement).toHaveTextContent('S/ 4425.07');
+});

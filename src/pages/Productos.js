@@ -14,6 +14,7 @@ import ProductToolbar from '../components/productos/ProductToolbar';
 import { FiEdit2, FiTrash2 } from 'react-icons/fi';
 import { formatAppleWatchName } from '../utils/productName';
 import { accessoryCategoryForModel } from '../utils/accessoryModels';
+import { costoNetoProducto, reembolsoUsd } from '../utils/costoProducto';
 import CatalogSalesPending from '../components/CatalogSalesPending';
 
 const ModalProducto = lazy(() => import('../components/ModalProducto'));
@@ -2876,7 +2877,7 @@ const confirmAction = async () => {
 
       // Costos
       if (v.monedaCompra !== 'PEN' && v.valorProducto != null && v.valorProducto !== '') {
-        totalGastadoUSD += Number(v.valorProducto) || 0;
+        totalGastadoUSD += costoNetoProducto(p).usd;
       }
       if (v.valorDec != null && v.valorDec !== '') {
         totalDecUSD += Number(v.valorDec) || 0;
@@ -2885,7 +2886,7 @@ const confirmAction = async () => {
         totalEnvioSoles += Number(v.costoEnvio) || 0;
       }
       if (v.costoTotal != null && v.costoTotal !== '') {
-        totalCostoSoles += Number(v.costoTotal) || 0;
+        totalCostoSoles += costoNetoProducto(p).total;
       }
 
       // Ventas y ganancia (si existe venta)
@@ -2896,7 +2897,7 @@ const confirmAction = async () => {
 
         totalVentaSoles += montoVenta;
 
-        const costoProducto = toNumber(v.costoTotal);
+        const costoProducto = costoNetoProducto(p).total;
         gananciaSoles += (montoVenta - costoProducto);
       }
 
@@ -3290,10 +3291,11 @@ const confirmAction = async () => {
                       ) : '-'}
                     </td>
                     <td className="p-2 ux-money">
-                      <div className="text-sm font-semibold text-slate-900">{v.costoTotal == null ? '—' : formatDisplayMoney(v.costoTotal)}</div>
+                      <div className="text-sm font-semibold text-slate-900">{v.costoTotal == null ? '—' : formatDisplayMoney(costoNetoProducto(p).total)}</div>
                       <div className="mt-1 text-[11px] leading-4 text-slate-500">
-                        {v.monedaCompra !== 'PEN' && <div title="Precio del producto en dólares">{v.valorProducto != null ? formatDisplayMoney(v.valorProducto, 'USD') : '—'}</div>}
-                        <div title="Precio del producto en soles">{v.valorSoles == null ? '—' : formatDisplayMoney(v.valorSoles)}</div>
+                        {v.monedaCompra !== 'PEN' && <div title="Precio del producto en dólares">{v.valorProducto != null ? formatDisplayMoney(costoNetoProducto(p).usd, 'USD') : '—'}</div>}
+                        {reembolsoUsd(p) > 0 && <div className="font-medium text-emerald-700" title={`Precio de compra ${formatDisplayMoney(v.valorProducto, 'USD')} menos el reembolso`}>Reembolso −{formatDisplayMoney(reembolsoUsd(p), 'USD')}</div>}
+                        <div title="Precio del producto en soles">{v.valorSoles == null ? '—' : formatDisplayMoney(costoNetoProducto(p).soles)}</div>
                         <div title="Costo de envío">Envío {v.costoEnvio == null ? '—' : formatDisplayMoney(v.costoEnvio)}</div>
                       </div>
                     </td>
@@ -4401,6 +4403,7 @@ const confirmAction = async () => {
             productosAll={productos}
             onClose={cerrarModal}
             onSaved={handleSaved}
+            onReembolsoChanged={() => refreshProductos({ force: true, useCache: false, silent: true })}
             onSaveOutside={guardarDetalleProducto}
           />
         )}
@@ -4500,6 +4503,7 @@ const confirmAction = async () => {
             productosAll={productos}
             onClose={() => setProductoEnCasillero(null)}
             onSaved={handleSavedEnCasillero}
+            onReembolsoChanged={() => refreshProductos({ force: true, useCache: false, silent: true })}
             onSaveOutside={guardarDetalleProducto}
           />
         )}

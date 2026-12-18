@@ -12,6 +12,7 @@ import HistorialVentasAccesorio, { importeVentaAccesorio } from './HistorialVent
 import { nuevaClave } from '../services/finanzas';
 import AnularVentaButton from './AnularVentaButton';
 import CobroVentaForm from './CobroVentaForm';
+import { ajusteReparto } from '../utils/repartoVenta';
 
 const normalizeSeller = (value) =>
   value == null ? '' : String(value).trim().toLowerCase();
@@ -88,6 +89,9 @@ export default function ModalVenta({
   const [formaPago, setFormaPago] = useState('direct');
   const [montoPagado, setMontoPagado] = useState('');
   const [accesoriosExcluidos, setAccesoriosExcluidos] = useState([]);
+  // Soles que pasan de la mitad de Renato a la de Gonzalo en una venta de ambos.
+  const [ajusteGonzalo, setAjusteGonzalo] = useState(0);
+  const [gananciaEditada, setGananciaEditada] = useState(null);
   const [form, setForm] = useState({
     tipoCambio: '',
     tipoCambioGonzalo: '',
@@ -198,6 +202,11 @@ export default function ModalVenta({
   }, [venta, producto?.id, producto?.vendedor, presetVendedor, allowVendedorOnCreate, precioPublicado, producto?.referencia, isAccessory]);
 
   useEffect(() => {
+    setAjusteGonzalo(ajusteReparto(venta, 'gonzalo'));
+    setGananciaEditada(null);
+  }, [venta, editMode]);
+
+  useEffect(() => {
     setEditMode(false);
   }, [producto?.id, venta?.id, venta]);
 
@@ -251,6 +260,7 @@ export default function ModalVenta({
   const onChange = (field, value) => {
     if (field === 'precioVenta') setPriceEdited(true);
     if (field === 'precioVenta') setPartesEditadas(null);
+    setGananciaEditada(null);
     setForm((prev) => ({ ...prev, [field]: value, ...(accessoryCreate && field === 'cantidad' && prev.precioVenta !== '' ? { precioVenta: String(Number((Number(prev.precioVenta) / Math.max(1, Number(prev.cantidad)) * Number(value || 1)).toFixed(2))) } : {}) }));
   };
   const onSellerChange = (value) => {
@@ -286,6 +296,16 @@ export default function ModalVenta({
       const quantity = Number(form.cantidad);
       if (!Number.isInteger(quantity) || quantity < 1 || quantity > Number(producto.stockActual || 0)) {
         alert(`Ingresa una cantidad entre 1 y ${producto.stockActual || 0}.`);
+        return false;
+      }
+    }
+    if (venta && splitModeActive) {
+      if (gananciaEditada && (gananciaEditada.texto.trim() === '' || !Number.isFinite(Number(gananciaEditada.texto)))) {
+        alert('Indica cuánto gana cada uno.');
+        return false;
+      }
+      if (Math.abs(ajusteGonzalo) > Number(form.precioVenta) / 2) {
+        alert('El reparto no puede mover más que la mitad del precio de venta.');
         return false;
       }
     }
@@ -464,7 +484,7 @@ export default function ModalVenta({
 
     setSaving(true);
     try {
-      const payload = {
+      let payload = {
         fechaVenta: form.fechaVenta,
         precioVenta: Number(form.precioVenta),
       };
@@ -495,6 +515,13 @@ export default function ModalVenta({
         payload.tipoCambioGonzalo = tcG;
         payload.tipoCambioRenato = tcR;
         payload.vendedor = 'ambos';
+        if (ajusteGonzalo !== ajusteReparto(venta, 'gonzalo')) {
+          const igual = (nuevo, anterior) => !requiresExchangeRate || Number(nuevo) === Number(anterior ?? venta.tipoCambio);
+          const soloReparto = normalizeSeller(venta.vendedor) === 'ambos' && !precioCambiado && form.fechaVenta === (venta.fechaVenta ?? '')
+            && igual(tcG, venta.tipoCambioGonzalo) && igual(tcR, venta.tipoCambioRenato);
+          // Si solo cambió el reparto se envía solo eso: no recalcula costos ni cobros.
+          payload = { ...(soloReparto ? {} : payload), ajusteRepartoGonzalo: ajusteGonzalo };
+        }
       } else {
         payload.tipoCambio = requiresExchangeRate ? Number(form.tipoCambio) : 1;
         payload.vendedor = String(form.pedidoCliente || '').trim() ? pedidoSeller(form.pedidoCliente) : (form.vendedor?.trim() || null);
@@ -550,20 +577,37 @@ export default function ModalVenta({
     toPositiveNumber(venta?.tipoCambioRenato) ??
     baseTc;
 
-  const calcSplit = (tc) => {
+  // Igual que en Ganancias: cuenta los accesorios incluidos, lo devuelto al cliente y el costo recuperado.
+  const ajusteCostoVenta = !venta ? 0 : Number(venta.precioDevuelto || 0)
+    - (isAccessory && venta.costoVendido != null ? 0 : Number(venta.costoDevuelto || 0))
+    + (isAccessory ? 0 : (venta.distribucionStock || []).filter((part) => part.nombre && Number(part.productoId) !== Number(venta.productoId))
+      .reduce((sum, part) => sum + Number(part.costoUnitario || 0) * Number(part.cantidad || 0), 0));
+  const calcSplit = (tc, quien) => {
     if (venta?.costoPendiente) return null;
     if (!tc && !isAccessory) return null;
     if (isAccessory && !venta && quotation.quote?.costoTotal == null) return null;
     const costo = isAccessory
       ? (venta ? Number(venta.costoVendido ?? (Number(venta.precioVenta) - Number(venta.ganancia))) : Number(quotation.quote.costoTotal)) / 2
       : (valorUsd / 2) * (String(producto.valor?.monedaCompra || 'USD').toUpperCase() === 'PEN' ? 1 : tc) + envioSoles / 2;
-    const ganancia = mitadVentaSoles - costo;
+    return repartir(costo + ajusteCostoVenta / 2, quien);
+  };
+  const repartir = (costo, quien) => {
+    const ajuste = quien === 'renato' ? -ajusteGonzalo : ajusteGonzalo;
+    const venta = mitadVentaSoles + ajuste;
+    const ganancia = venta - costo;
     const porcentaje = costo > 0 ? (ganancia / costo) * 100 : 0;
-    return { costo, ganancia, porcentaje };
+    return { venta, costo, ganancia, porcentaje };
   };
 
-  const splitG = calcSplit(tcG);
-  const splitR = calcSplit(tcR);
+  const splitG = calcSplit(tcG, 'gonzalo');
+  const splitR = calcSplit(tcR, 'renato');
+  const onGananciaChange = (quien, texto) => {
+    setGananciaEditada({ quien, texto });
+    if (texto.trim() === '' || !Number.isFinite(Number(texto))) return;
+    const actual = quien === 'renato' ? splitR : splitG;
+    const cambio = Number(texto) - actual.ganancia;
+    setAjusteGonzalo(Math.round((ajusteGonzalo + (quien === 'renato' ? -cambio : cambio)) * 100) / 100 || 0);
+  };
 
   const fmtMoney = (n) =>
     Number.isFinite(n) ? Number(n).toFixed(2) : '--';
@@ -612,9 +656,9 @@ export default function ModalVenta({
         <div className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900">Precio por unidad: <strong>{accessoryUnitPrice == null ? 'S/ --' : `S/ ${accessoryUnitPrice.toFixed(2)}`}</strong></div>
       )}
       <div>
-        <label className="block font-medium mb-1">Fecha de venta</label>
+        <label htmlFor="venta-fecha-compartida" className="block font-medium mb-1">Fecha de venta</label>
         <input
-          type="date"
+          id="venta-fecha-compartida" type="date"
           className="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
           value={form.fechaVenta}
           onChange={(e) => onChange('fechaVenta', e.target.value)}
@@ -633,8 +677,12 @@ export default function ModalVenta({
               onChange={(e) => onChange('tipoCambioGonzalo', e.target.value)}
             />
           </div>}
+          {venta && splitG && <div>
+            <label htmlFor="venta-ganancia-gonzalo" className="block text-sm font-medium mb-1">Ganancia de Gonzalo (S/)</label>
+            <input id="venta-ganancia-gonzalo" type="number" step="0.01" className="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" value={gananciaEditada?.quien === 'gonzalo' ? gananciaEditada.texto : fmtMoney(splitG.ganancia)} onChange={(e) => onGananciaChange('gonzalo', e.target.value)} />
+          </div>}
           <div className="text-xs text-gray-600">
-            Costo: S/ {splitG ? fmtMoney(splitG.costo) : '--'} | Ganancia: S/ {splitG ? fmtMoney(splitG.ganancia) : '--'} | %: {splitG ? fmtPct(splitG.porcentaje) : '--'}
+            Costo: S/ {splitG ? fmtMoney(splitG.costo) : '--'} | {!venta && <>Ganancia: S/ {splitG ? fmtMoney(splitG.ganancia) : '--'} | </>}%: {splitG ? fmtPct(splitG.porcentaje) : '--'}
           </div>
         </div>
         <div className="p-3 space-y-2">
@@ -649,10 +697,18 @@ export default function ModalVenta({
               onChange={(e) => onChange('tipoCambioRenato', e.target.value)}
             />
           </div>}
+          {venta && splitR && <div>
+            <label htmlFor="venta-ganancia-renato" className="block text-sm font-medium mb-1">Ganancia de Renato (S/)</label>
+            <input id="venta-ganancia-renato" type="number" step="0.01" className="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" value={gananciaEditada?.quien === 'renato' ? gananciaEditada.texto : fmtMoney(splitR.ganancia)} onChange={(e) => onGananciaChange('renato', e.target.value)} />
+          </div>}
           <div className="text-xs text-gray-600">
-            Costo: S/ {splitR ? fmtMoney(splitR.costo) : '--'} | Ganancia: S/ {splitR ? fmtMoney(splitR.ganancia) : '--'} | %: {splitR ? fmtPct(splitR.porcentaje) : '--'}
+            Costo: S/ {splitR ? fmtMoney(splitR.costo) : '--'} | {!venta && <>Ganancia: S/ {splitR ? fmtMoney(splitR.ganancia) : '--'} | </>}%: {splitR ? fmtPct(splitR.porcentaje) : '--'}
           </div>
         </div>
+        {venta && splitG && splitR && <div className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs text-gray-600">
+          <span>Ganancia total: S/ {fmtMoney(splitG.ganancia + splitR.ganancia)}. Al cambiar una, la otra se ajusta.</span>
+          {ajusteGonzalo !== 0 && <button type="button" className="font-medium text-indigo-700 underline" onClick={() => { setAjusteGonzalo(0); setGananciaEditada(null); }}>Volver a mitad y mitad</button>}
+        </div>}
       </div>
     </>
   );
@@ -903,7 +959,7 @@ export default function ModalVenta({
                   <div className="p-3 space-y-1">
                     <div className="font-semibold">Gonzalo</div>
                     {requiresExchangeRate && <div className="text-sm text-gray-700">Tipo de cambio: {fmtTc(tcG)}</div>}
-                    <div className="text-xs text-gray-600">Venta: S/ {fmtMoney(mitadVentaSoles)}</div>
+                    <div className="text-xs text-gray-600">Venta: S/ {fmtMoney(splitG?.venta ?? mitadVentaSoles)}</div>
                     <div className="text-xs text-gray-600">
                       Costo: S/ {splitG ? fmtMoney(splitG.costo) : '--'} | Ganancia: S/ {splitG ? fmtMoney(splitG.ganancia) : '--'} | %: {splitG ? fmtPct(splitG.porcentaje) : '--'}
                     </div>
@@ -911,7 +967,7 @@ export default function ModalVenta({
                   <div className="p-3 space-y-1">
                     <div className="font-semibold">Renato</div>
                     {requiresExchangeRate && <div className="text-sm text-gray-700">Tipo de cambio: {fmtTc(tcR)}</div>}
-                    <div className="text-xs text-gray-600">Venta: S/ {fmtMoney(mitadVentaSoles)}</div>
+                    <div className="text-xs text-gray-600">Venta: S/ {fmtMoney(splitR?.venta ?? mitadVentaSoles)}</div>
                     <div className="text-xs text-gray-600">
                       Costo: S/ {splitR ? fmtMoney(splitR.costo) : '--'} | Ganancia: S/ {splitR ? fmtMoney(splitR.ganancia) : '--'} | %: {splitR ? fmtPct(splitR.porcentaje) : '--'}
                     </div>

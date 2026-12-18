@@ -4,6 +4,7 @@ import { getProductos } from '../services/productosStore';
 import LoginGastos from './LoginGastos';
 import { MANUAL_DEBT, buildExpenseConceptCategoryMap, isCapitalMovementConcept, isCardPaymentExpenseConcept, isIncomeExpenseConcept, isInvestmentExpenseConcept, isLifeExpenseConcept } from '../utils/expenseConcepts';
 import { getExpenseConcepts } from '../services/expenseConceptCatalog';
+import { ajusteReparto } from '../utils/repartoVenta';
 import { notifyGastosChanged, subscribeGastosChanges } from '../utils/gastosSync';
 
 const TIPO_CAMBIO = 3.7;
@@ -93,7 +94,7 @@ const getSplitNetProfit = (venta, seller) => {
       ? Number(venta?.tipoCambioRenato ?? baseRate) || baseRate
       : baseRate;
   const purchaseRate = venta?.producto?.valor?.monedaCompra === 'PEN' ? 1 : sellerRate;
-  return (Number(venta?.precioVenta ?? 0) || 0) / 2 - (valorUsd / 2) * purchaseRate - envio / 2;
+  return (Number(venta?.precioVenta ?? 0) || 0) / 2 - (valorUsd / 2) * purchaseRate - envio / 2 + ajusteReparto(venta, seller);
 };
 const getNetProfitForSeller = (venta, seller) => {
   const share = shareForSeller(venta, seller);

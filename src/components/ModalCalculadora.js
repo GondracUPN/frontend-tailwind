@@ -1,3 +1,4 @@
+import { costoNetoProducto, reembolsoUsd as reembolsoUsdDe } from '../utils/costoProducto';
 import { accessoryLotAvailable, consumedAccessoryLots } from '../utils/accessorySales';
 import { isSimpleAccessory } from '../utils/accessoryCost';
 import useAccessoryQuote from '../hooks/useAccessoryQuote';
@@ -129,8 +130,11 @@ export default function ModalCalculadora({ producto, onClose, embedded = false }
     ? selectedStoredCost
     : Number(selectedValue.valorSoles || 0) + selectedShipping;
   const selectedUnits = Math.max(1, Number(selectedLot?.stockInicial || 1));
-  const storedCostBase = isAccessory ? selectedTotalCost / selectedUnits : selectedTotalCost;
-  const valorUSD = Number(selectedValue.valorProducto ?? 0) / (isAccessory ? selectedUnits : 1);
+  // El reembolso parcial se resta en USD antes de aplicar cualquier TC.
+  const reembolsoUsd = isAccessory ? 0 : reembolsoUsdDe(selectedLot);
+  const reembolsoSoles = reembolsoUsd ? costoNetoProducto(selectedLot).reembolsoSoles : 0;
+  const storedCostBase = isAccessory ? selectedTotalCost / selectedUnits : Math.max(0, selectedTotalCost - reembolsoSoles);
+  const valorUSD = Math.max(0, Number(selectedValue.valorProducto ?? 0) - reembolsoUsd) / (isAccessory ? selectedUnits : 1);
   const envioSoles = selectedShipping / (isAccessory ? selectedUnits : 1);
 
   const [precioCustom, setPrecioCustom] = useState('');
@@ -348,6 +352,10 @@ export default function ModalCalculadora({ producto, onClose, embedded = false }
                   </details>
                 </section>
               ) : <div className="text-sm text-gray-700 mt-3 space-y-1">
+                {reembolsoUsd > 0 && <>
+                  <div className="flex justify-between"><span>Compra (US$):</span><strong>$ {Number(selectedValue.valorProducto || 0).toFixed(2)}</strong></div>
+                  <div className="flex justify-between text-emerald-700"><span>Reembolso (US$):</span><strong>− $ {reembolsoUsd.toFixed(2)}</strong></div>
+                </>}
                 {!purchaseInSoles && <div className="flex justify-between"><span>Valor (US$):</span><strong>{isNaN(valorUSD) ? '-' : `$ ${valorUSD.toFixed(2)}`}</strong></div>}
                 {(!simpleAccessory || envioSoles > 0) && <div className="flex justify-between"><span>Envio (S/):</span><strong>{fmtSoles(envioSoles)}</strong></div>}
                 <div className="flex justify-between"><span>Costo usado:</span><strong>{fmtSoles(costoUsado)}</strong></div>

@@ -7,6 +7,7 @@ import { ActionButton, PageHeader, StatCard, LoadingState, ErrorState, formatDis
 import api from '../api';
 import ModalVenta from '../components/ModalVenta';
 import { formatProfitProductName } from '../utils/productName';
+import { ajusteReparto } from '../utils/repartoVenta';
 
 /* =========================
    Helpers
@@ -94,7 +95,7 @@ const getTipoCambioSplit = (venta, seller) => {
 
 const splitMetrics = (venta, seller) => {
   if (isAccessorySale(venta)) {
-    const ingreso = Number(venta?.precioVenta ?? 0) / 2;
+    const ingreso = Number(venta?.precioVenta ?? 0) / 2 + ajusteReparto(venta, seller);
     const costo = saleCost(venta) / 2;
     const ganancia = ingreso - costo;
     return { ingreso, costo, ganancia };
@@ -103,7 +104,7 @@ const splitMetrics = (venta, seller) => {
   const envio = getEnvioSoles(venta);
   const tc = getTipoCambioSplit(venta, seller);
   const desglose = venta.desgloseAccesorios?.length && !venta.costoPendiente;
-  const ingreso = (Number(venta.precioVenta ?? 0) - (desglose ? Number(venta.precioDevuelto || 0) : 0)) / 2;
+  const ingreso = (Number(venta.precioVenta ?? 0) - (desglose ? Number(venta.precioDevuelto || 0) : 0)) / 2 + ajusteReparto(venta, seller);
   const ajusteDevolucion = Number(venta.precioDevuelto || 0) - Number(venta.costoDevuelto || 0);
   const compraEnSoles = venta.producto?.valor?.monedaCompra === 'PEN';
   const diferenciaCambio = compraEnSoles ? 0 : valorUsd * (tc - Number(venta.tipoCambio || tc));
@@ -162,7 +163,7 @@ function totales(ventasArr, seller) {
   for (const v of ventasArr) {
     const share = Number(v?.__share ?? 1);
     if (v.costoPendiente) {
-      totalVentasSoles += (Number(v.precioVenta || 0) - Number(v.precioDevuelto || 0)) * share;
+      totalVentasSoles += (Number(v.precioVenta || 0) - Number(v.precioDevuelto || 0)) * share + Number(v.__ajuste || 0);
       continue;
     }
     if (seller && v?.__split) {
@@ -302,9 +303,9 @@ export default function Ganancias({ setVista }) {
     for (const v of ventas) {
       if (!getVentaSeller(v)) sin.push(v);
       const shareG = shareForSeller(v, 'gonzalo');
-      if (shareG) g.push({ ...v, __share: shareG, __split: shareG !== 1 });
+      if (shareG) g.push({ ...v, __share: shareG, __split: shareG !== 1, __ajuste: shareG !== 1 ? ajusteReparto(v, 'gonzalo') : 0 });
       const shareR = shareForSeller(v, 'renato');
-      if (shareR) r.push({ ...v, __share: shareR, __split: shareR !== 1 });
+      if (shareR) r.push({ ...v, __share: shareR, __split: shareR !== 1, __ajuste: shareR !== 1 ? ajusteReparto(v, 'renato') : 0 });
     }
     return { g, r, sin };
   }, [ventas]);
@@ -589,7 +590,7 @@ function ColVendedor({
                         {codigo && <span className="text-xs text-slate-600">{codigo}</span>}
                         {share !== 1 && (
                           <span className="text-[10px] uppercase text-gray-500">
-                            50% compartido
+                            {v.__ajuste ? 'Compartido · reparto editado' : '50% compartido'}
                           </span>
                         )}
                       </div>
@@ -730,7 +731,7 @@ function ModalSunat({ seller, onClose, ventas }) {
         .map((v) => {
           const share = shareForSeller(v, sellerSlug);
           if (!share) return null;
-          return { ...v, __share: share, __split: share !== 1 };
+          return { ...v, __share: share, __split: share !== 1, __ajuste: share !== 1 ? ajusteReparto(v, sellerSlug) : 0 };
         })
         .filter(Boolean),
     [ventas, sellerSlug],
@@ -763,7 +764,7 @@ function ModalSunat({ seller, onClose, ventas }) {
       const accessorySale = isAccessorySale(v);
       const incluidos = includedAccessorySales(v);
       const ingresoAccesorios = incluidos.reduce((sum, item) => sum + Number(item.precioVenta || 0), 0);
-      const ventaSoles = (ventaSolesBase - (incluidos.length ? Number(v.precioDevuelto || 0) : 0) - ingresoAccesorios) * share;
+      const ventaSoles = (ventaSolesBase - (incluidos.length ? Number(v.precioDevuelto || 0) : 0) - ingresoAccesorios) * share + v.__ajuste;
       const equipoOriginal = v.distribucionStock?.find((item) => Number(item.productoId) === Number(v.productoId));
       const equipoNeto = v.desgloseAccesorios?.find((item) => Number(item.productoId) === Number(v.productoId));
       const ajusteDevolucion = incluidos.length ? (Number(equipoNeto?.costo || 0) - Number(equipoOriginal?.costoUnitario || 0)) * share
@@ -782,6 +783,7 @@ function ModalSunat({ seller, onClose, ventas }) {
         gananciaNeta: costoBase == null ? null : ventaSoles - costoBase,
         fechaVenta: v.fechaVenta || v.createdAt || null,
         split: share !== 1,
+        repartoEditado: v.__ajuste !== 0,
         accessory: accessorySale,
         units: Math.max(1, Number(v.cantidad || 1)),
       }, ...incluidos.map((item) => ({
@@ -923,7 +925,7 @@ function ModalSunat({ seller, onClose, ventas }) {
                         {f.codigo && <span className="text-xs text-slate-600">{f.codigo}</span>}
                         {f.split && (
                           <span className="text-[10px] uppercase text-gray-500">
-                            50% compartido
+                            {f.repartoEditado ? 'Compartido · reparto editado' : '50% compartido'}
                           </span>
                         )}
                       </div>

@@ -57,3 +57,21 @@ test('muestra Compra Lima en Casillero y el precio del producto en soles', async
   expect(row.queryByTitle('Precio del producto en dólares')).not.toBeInTheDocument();
   expect(row.queryByTitle('Abrir tracking')).not.toBeInTheDocument();
 });
+
+test('resta el reembolso en dólares antes del tipo de cambio y solo lo muestra en el equipo reembolsado', async () => {
+  const valor = { monedaCompra: 'USD', valorProducto: 1329, valorSoles: 4917.3, costoTotal: 5040.87, costoEnvio: 123.57 };
+  api.get.mockImplementation(async (url) => url === '/productos' ? [
+    { id: 45, tipo: 'macbook', tracking: [], detalle: {}, valor, reembolsoParcial: { usd: 100 } },
+    // Vendido: el TC de la venta (3.5) ya reescribió valorSoles y costoTotal.
+    { id: 47, tipo: 'macbook', tracking: [], detalle: {}, valor: { ...valor, valorSoles: 4651.5, costoTotal: 4775.07 }, reembolsoParcial: { usd: 100 } },
+    { id: 46, tipo: 'macbook', tracking: [], detalle: {}, valor, reembolsoParcial: null },
+  ] : []);
+  render(<Productos />);
+  const [reembolso, vendido] = await screen.findAllByText(/^Reembolso −/);
+  expect(reembolso).toHaveTextContent(/100\.00/);
+  expect(vendido.closest('td')).toHaveTextContent(/S\/\s*4,425\.07.*1,229\.00.*S\/\s*4,301\.50/);
+  const celda = reembolso.closest('td');
+  expect(celda).toHaveTextContent(/S\/\s*4,670\.87/);
+  expect(celda).toHaveTextContent(/1,229\.00.*S\/\s*4,547\.30/);
+  expect(screen.getAllByText(/S\/\s*5,040\.87/).length).toBeGreaterThan(0);
+});

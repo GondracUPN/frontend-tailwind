@@ -1,6 +1,7 @@
 import { accessoryUnitCost, accessoryPurchaseSummary, isSimpleAccessory, accessoryPurchaseTotal, updateAccessoryPurchase } from '../utils/accessoryCost';
 import AccessoryInformativeRate from '../components/AccessoryInformativeRate';
 import AccessoryCompatibility from '../components/AccessoryCompatibility';
+import { groupCompatibleModels, summarizeCompatibleModels } from '../utils/compatibleModels';
 import AccessoryCatalogModal from '../components/AccessoryCatalogModal';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -1463,6 +1464,7 @@ export default function Inventario({ setVista }) {
               const { producto, ficha } = entry;
               const accessoryStock = String(producto.tipo || '').toLowerCase() === 'accesorios';
               const simpleStock = isSimpleAccessory(producto);
+              const compatibles = groupCompatibleModels(producto.detalle?.modelosCompatibles);
               const costLots = simpleStock ? [...(producto.__lots || [producto])].sort((a, b) =>
                 (Date.parse(a.valor?.fechaCompra || '') || Number(a.id)) - (Date.parse(b.valor?.fechaCompra || '') || Number(b.id))) : [];
               const costLot = costLots.find((lot) => Number(lot.stockActual) > 0) || costLots[0];
@@ -1513,7 +1515,8 @@ export default function Inventario({ setVista }) {
                         : (!producto.empaqueAccesorio || producto.empaqueAccesorio === 'sin_indicar') && text(producto.estado).toLowerCase() === 'nuevo' ? 'Con caja'
                         : accessoryPackaging[producto.empaqueAccesorio] || 'Empaque sin indicar'}</Pill>}
                       {producto.accesoriosStock?.accesorios?.map((item) => <Pill key={`stock-${item.productoId}`}>{item.nombre}</Pill>)}
-                      {accessoryStock && (producto.detalle?.modelosCompatibles || []).slice(0, 3).map((item) => <Pill key={item}>Compatible: {item}</Pill>)}
+                      {accessoryStock && compatibles.slice(0, 3).map(({ label }, index) => <Pill key={label}>{index === 0 ? `Compatible: ${label}` : label}</Pill>)}
+                      {accessoryStock && compatibles.length > 3 && <span title={summarizeCompatibleModels(producto.detalle?.modelosCompatibles)}><Pill>+{compatibles.length - 3} más</Pill></span>}
                     </div>
 
                     <div aria-label="Precios del producto" className={`mt-3 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 whitespace-nowrap ${simpleStock ? 'flex-wrap' : ''}`}>
@@ -1660,7 +1663,7 @@ export default function Inventario({ setVista }) {
               </div>
               <label className="text-sm font-medium text-slate-700">Precio de venta {simpleAccessory.esMica ? '*' : '(opcional)'}<div className="relative mt-1"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500">S/</span><input type="number" min="0" step="0.01" required={Boolean(simpleAccessory.esMica)} value={simpleAccessory.precioVenta} onChange={(event) => setSimpleAccessory((current) => ({ ...current, precioVenta: event.target.value }))} className="h-11 w-full rounded-xl border border-slate-200 pl-10 pr-3 outline-none focus:border-indigo-400" placeholder="Se puede completar después" /></div></label>
               <label className="text-sm font-medium text-slate-700">Una foto (opcional)<input type="file" accept="image/*" capture="environment" onChange={chooseSimpleAccessoryPhoto} className="mt-1 block w-full text-xs text-slate-600" />{simpleAccessoryPhoto && <img src={simpleAccessoryPhoto} alt="Vista previa" className="mt-2 h-24 w-full rounded-xl object-cover" />}</label>
-              <AccessoryCompatibility value={simpleAccessory.modelosCompatibles} disabled={simpleAccessorySaving}
+              <AccessoryCompatibility nombre={simpleAccessory.nombre} value={simpleAccessory.modelosCompatibles} disabled={simpleAccessorySaving}
                 onChange={(modelosCompatibles) => setSimpleAccessory((current) => ({ ...current, modelosCompatibles }))} />
               {simpleAccessoryError && <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{simpleAccessoryError}</div>}
             </div>
@@ -1738,7 +1741,7 @@ export default function Inventario({ setVista }) {
                     <label className="text-sm font-medium text-slate-700">Costo de envío (S/)<input type="number" min="0" step="0.01" value={form.costoEnvioAccesorio} onChange={(event) => setForm((current) => ({ ...current, costoEnvioAccesorio: event.target.value }))} className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3" placeholder="0 si no tuvo" /></label>
                     <label className="text-sm font-medium text-slate-700">Precio de venta (S/)<input type="number" min="0" step="0.01" value={form.primerPrecioSoles} onChange={(event) => setForm((current) => ({ ...current, primerPrecioSoles: event.target.value }))} className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3" placeholder="Puede quedar vacío" /></label>
                     {!isSimpleAccessory(editing.producto) && <label className="text-sm font-medium text-slate-700">Precio mínimo (S/)<input type="number" min="0" step="0.01" value={form.ultimoPrecioSoles} onChange={(event) => setForm((current) => ({ ...current, ultimoPrecioSoles: event.target.value }))} className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3" placeholder="Puede quedar vacío" /></label>}
-                    <AccessoryCompatibility key={editing.producto.id} value={form.modelosCompatibles} disabled={saving}
+                    <AccessoryCompatibility key={editing.producto.id} nombre={form.nombreAccesorio} value={form.modelosCompatibles} disabled={saving}
                       onChange={(modelosCompatibles) => setForm((current) => ({ ...current, modelosCompatibles }))} />
                   </div>
                   <div className="mt-3 text-sm font-medium text-indigo-800">Disponibles después de guardar: {accessoryProjectedStock}</div>

@@ -1375,3 +1375,33 @@ test('el editor registra cambio informativo por separado sin guardar costo ni fi
  fireEvent.change(screen.getByLabelText('Tipo de cambio de compra informativo'),{target:{value:'4'}});fireEvent.click(screen.getByText('Registrar cambio informativo'));
  await waitFor(()=>expect(api.patch).toHaveBeenCalledWith('/accesorios/lotes/800/tipo-cambio-informativo',{tipoCambioCompra:4}));expect(api.patch).toHaveBeenCalledTimes(1);expect(await screen.findByText(/registrado: 4.000000/)).toBeVisible();localStorage.clear();
 });
+
+test('completa solo la compatibilidad de un accesorio Apple y respeta los cambios manuales', async () => {
+  const oficiales = { 'Apple Pencil Pro': ['iPad Pro 11″ (M4)', 'iPad Pro 13″ (M4)'], 'Apple Pencil 2': ['iPad mini (6.ª generación)'] };
+  api.get.mockImplementation(async (path) => {
+    if (path.startsWith('/apple-catalog/accessory-suggestion')) return { modelos: oficiales[decodeURIComponent(path.split('nombre=')[1])] || [] };
+    return path === '/apple-catalog/accessory-compatibility' ? [] : [entry];
+  });
+  render(<Inventario setVista={jest.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Accesorios' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Agregar accesorio simple' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Agregar accesorio simple' }));
+  const nombre = dialog.getByLabelText('Nombre / título del accesorio *');
+  fireEvent.change(nombre, { target: { value: 'Apple Pencil 2' } });
+  expect(await dialog.findByRole('button', { name: /Quitar iPad mini/ })).toBeVisible();
+  expect(dialog.getByLabelText('Familia compatible')).toHaveValue('ipad');
+
+  fireEvent.change(nombre, { target: { value: 'Apple Pencil Pro' } });
+  expect(await dialog.findByRole('button', { name: /Quitar iPad Pro 13″/ })).toBeVisible();
+  expect(dialog.queryByRole('button', { name: /Quitar iPad mini/ })).not.toBeInTheDocument();
+
+  fireEvent.click(dialog.getByRole('button', { name: /Quitar iPad Pro 13″/ }));
+  fireEvent.change(nombre, { target: { value: 'Apple Pencil 2' } });
+  const usar = await dialog.findByRole('button', { name: /Usar compatibilidad oficial de Apple \(1 modelos\)/ });
+  expect(dialog.getByRole('button', { name: /Quitar iPad Pro 11″/ })).toBeVisible();
+  fireEvent.click(usar);
+  expect(dialog.getByRole('button', { name: /Quitar iPad mini/ })).toBeVisible();
+
+  fireEvent.change(nombre, { target: { value: 'Cargador 20W' } });
+  await waitFor(() => expect(dialog.queryByRole('button', { name: /Quitar iPad/ })).not.toBeInTheDocument());
+});

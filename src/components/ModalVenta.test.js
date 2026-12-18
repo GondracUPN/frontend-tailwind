@@ -537,3 +537,49 @@ test('la venta se guarda en segundo plano y el reintento usa la misma operacionK
   expect(keys[0]).toBeTruthy();
   expect(keys[1]).toBe(keys[0]);
 });
+
+describe('reparto de una venta de ambos', () => {
+  const venta = { id: 15, productoId: 7, vendedor: 'ambos', fechaVenta: '2026-12-01', precioVenta: '1200.00', ganancia: '400.00',
+    tipoCambio: '4.0000', tipoCambioGonzalo: '4.0000', tipoCambioRenato: '4.0000', ajusteRepartoGonzalo: '0.00' };
+  const abrir = (cambios) => {
+    const actual = { ...venta, ...cambios };
+    api.get.mockResolvedValue({ parts: [] });
+    api.patch.mockResolvedValue(actual);
+    render(<ModalVenta producto={{ id: 7, tipo: 'macbook', vendedor: 'ambos', valor: { valorProducto: 200 } }} venta={actual} onClose={jest.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+  };
+  const guardado = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalled());
+    return api.patch.mock.calls[0][1];
+  };
+
+  test('al cambiar la ganancia de uno ajusta la del otro y guarda solo el reparto', async () => {
+    abrir();
+    expect(screen.getByLabelText('Ganancia de Gonzalo (S/)')).toHaveValue(200);
+    fireEvent.change(screen.getByLabelText('Ganancia de Gonzalo (S/)'), { target: { value: '300' } });
+    expect(screen.getByLabelText('Ganancia de Renato (S/)')).toHaveValue(100);
+    fireEvent.change(screen.getByLabelText('Ganancia de Renato (S/)'), { target: { value: '150.5' } });
+    expect(screen.getByLabelText('Ganancia de Gonzalo (S/)')).toHaveValue(249.5);
+    expect(await guardado()).toEqual({ ajusteRepartoGonzalo: 49.5 });
+  });
+
+  test('con otro cambio envía también los importes, y se puede volver a mitad y mitad', async () => {
+    abrir({ ajusteRepartoGonzalo: '100.00' });
+    expect(screen.getByLabelText('Ganancia de Gonzalo (S/)')).toHaveValue(300);
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a mitad y mitad' }));
+    expect(screen.getByLabelText('Ganancia de Gonzalo (S/)')).toHaveValue(200);
+    fireEvent.change(screen.getByLabelText('Fecha de venta', { selector: 'input' }), { target: { value: '2026-12-02' } });
+    expect(await guardado()).toMatchObject({ ajusteRepartoGonzalo: 0, fechaVenta: '2026-12-02', precioVenta: 1200, tipoCambioGonzalo: 4 });
+  });
+
+  test('cuenta accesorios incluidos y reembolso, y no guarda una ganancia vacía', async () => {
+    window.alert = jest.fn();
+    abrir({ costoDevuelto: 40, distribucionStock: [{ productoId: 7, cantidad: 1, costoUnitario: 800 }, { productoId: 9, nombre: 'Cable', cantidad: 1, costoUnitario: 100 }] });
+    expect(screen.getByLabelText('Ganancia de Gonzalo (S/)')).toHaveValue(170);
+    fireEvent.change(screen.getByLabelText('Ganancia de Gonzalo (S/)'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    expect(window.alert).toHaveBeenCalledWith('Indica cuánto gana cada uno.');
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+});

@@ -116,3 +116,25 @@ test('muestra el margen del accesorio incluido y conserva el total de una venta 
   expect(within(sunatAccessories).getAllByRole('cell').slice(4, 7).map((cell) => cell.textContent))
     .toEqual(['S/ 75.00', 'S/ 50.00', 'S/ 25.00']);
 });
+
+test('una venta compartida con el reparto editado muestra lo que gana cada uno', async () => {
+  const year = new Date().getFullYear();
+  const base = { vendedor: 'ambos', fechaVenta: year + '-02-12', tipoCambio: 4, tipoCambioGonzalo: 4, tipoCambioRenato: 4 };
+  api.get.mockResolvedValue([
+    { ...base, id: 1, productoId: 10, precioVenta: 1200, ganancia: 400, ajusteRepartoGonzalo: '100.00',
+      producto: { id: 10, tipo: 'macbook', detalle: { modelo: 'MacBook Air' }, valor: { valorProducto: 200, valorDec: 200, costoTotal: 800 } } },
+    { ...base, id: 2, productoId: 20, precioVenta: 100, ganancia: 60, costoVendido: 40, ajusteRepartoGonzalo: '-10.00',
+      producto: { id: 20, tipo: 'accesorios', detalle: { descripcionOtro: 'Cable' }, valor: {} } },
+  ]);
+  render(<Ganancias setVista={jest.fn()} />);
+  const [gonzalo, renato] = await screen.findAllByRole('region', { name: /Ventas del vendedor/ });
+  const amounts = (region, name) => within(within(region).getByRole('row', { name })).getAllByRole('cell').slice(1, 5).map((cell) => cell.textContent);
+  expect(amounts(gonzalo, /MacBook/i)).toEqual(['S/ 400.00', '--', 'S/ 700.00', 'S/ 300.00']);
+  expect(amounts(renato, /MacBook/i)).toEqual(['S/ 400.00', '--', 'S/ 500.00', 'S/ 100.00']);
+  expect(amounts(gonzalo, /Accesorios/)).toEqual(['S/ 20.00', '—', 'S/ 40.00', 'S/ 20.00']);
+  expect(amounts(renato, /Accesorios/)).toEqual(['S/ 20.00', '—', 'S/ 60.00', 'S/ 40.00']);
+  expect(within(gonzalo).getByText('Compartido · reparto editado')).toBeVisible();
+  expect(screen.getByText('S/ 320.00')).toBeVisible();
+  expect(screen.getByText('S/ 140.00')).toBeVisible();
+  expect(screen.getByText('S/ 460.00')).toBeVisible();
+});

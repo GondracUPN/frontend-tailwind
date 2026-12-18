@@ -1,3 +1,4 @@
+import { summarizeCompatibleModels } from '../utils/compatibleModels';
 import React, { useEffect, useRef, useState } from 'react';
 import api from '../api';
 import { nuevaClave } from '../services/finanzas';
@@ -24,7 +25,7 @@ const reviewReasons = (row) => {
 
 function PurchaseDetail({ detalle }) {
   const fields = { modelo: 'Modelo', gama: 'Tipo', generacion: 'Generación', descripcionOtro: 'Características', modelosCompatibles: 'Compatible con', procesador: 'Procesador', numero: 'Serie', tamano: 'Tamaño', almacenamiento: 'Almacenamiento', ram: 'Memoria', conexion: 'Conexión', esim: 'eSIM' };
-  const values = Object.entries(fields).map(([key, label]) => [label, Array.isArray(detalle?.[key]) ? detalle[key].join(', ') : detalle?.[key]])
+  const values = Object.entries(fields).map(([key, label]) => [label, key === 'modelosCompatibles' ? summarizeCompatibleModels(detalle?.[key]) : Array.isArray(detalle?.[key]) ? detalle[key].join(', ') : detalle?.[key]])
     .filter(([, value]) => value != null && String(value).trim() !== '');
   return values.length ? <dl>{values.map(([label, value]) => <div key={label}><dt className="inline font-medium">{label}: </dt><dd className="inline">{String(value)}</dd></div>)}</dl> : <span>Sin características registradas.</span>;
 }
