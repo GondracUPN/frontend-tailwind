@@ -1,4 +1,5 @@
 // src/components/ModalEditarGasto.jsx
+import CambioDolar, { dolaresRecibidos } from './CambioDolar';
 import React, { useEffect, useId, useMemo, useState } from 'react';
 import { API_URL } from '../api';
 import { localDateInputValue } from '../utils/dates';
@@ -56,6 +57,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
   const [loadingCards, setLoadingCards] = useState(false);
   const titleId = useId();
 
+  const esCambio = !isCredito && concepto === 'tipocambio';
   const wasLoan = !isCredito && isLoanToClientConcept(gasto?.concepto);
   const titulo = wasLoan ? 'Editar préstamo' : isCredito ? 'Editar gasto (Crédito)' : 'Editar gasto (Débito)';
   const isLoan = !isCredito && concepto === LOAN_TO_CLIENT;
@@ -80,6 +82,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
       { value: 'comida', label: 'Comida' },
       { value: 'gustos', label: 'Gustos' },
       { value: 'ingresos', label: 'Ingresos' },
+      { value: 'tipocambio', label: 'Tipocambio · Cambio de dólares' },
       { value: 'itf', label: 'ITF' },
       { value: 'bolsa', label: 'Bolsa' },
       { value: 'retiro_agente', label: 'Retiro agente' },
@@ -160,6 +163,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
     if (!fecha) return setErr('Selecciona fecha.');
     const isDebitCardPayment = !isCredito && concepto === 'pago_tarjeta' && moneda === 'PEN';
     const rate = tipoCambio.trim() ? Number(tipoCambio) : null;
+    if (esCambio && !dolaresRecibidos(n, rate)) return setErr('Revisa el monto y el tipo de cambio.');
     if (isDebitCardPayment && (rate != null || gasto.tasaUsdPen != null) && (!Number.isFinite(rate) || rate <= 0)) {
       return setErr('Ingresa un tipo de cambio válido para este pago.');
     }
@@ -182,6 +186,11 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
       } else {
         if (tarjeta) body.tarjeta = tarjeta; // banco
         if (concepto === 'pago_tarjeta') body.tarjetaPago = tarjetaPago || null;
+      }
+      if (esCambio) {
+        body.moneda = 'PEN';
+        body.tarjeta = 'efectivo';
+        body.tipoCambioDia = rate;
       }
       if (isDebitCardPayment && rate != null) {
         body.tipoCambioDia = rate;
@@ -251,7 +260,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
             <input className="w-full rounded border px-3 py-2" maxLength={80} value={persona} onChange={(event) => setPersona(event.target.value)} />
           </label>}
 
-          {isCredito ? (
+          {esCambio ? null : isCredito ? (
             <label className="text-sm">
               <span className="block text-gray-600 mb-1">Tarjeta</span>
               <select className="w-full border rounded px-3 py-2" value={tarjeta} onChange={(e)=>setTarjeta(e.target.value)} disabled={loadingCards || !cards.length}>
@@ -280,6 +289,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
               </select>
             </label>
           )}
+          {esCambio ? <CambioDolar monto={monto} setMonto={setMonto} tasa={tipoCambio} setTasa={setTipoCambio} /> :
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="text-sm">
               <span className="block text-gray-600 mb-1">Moneda</span>
@@ -292,7 +302,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
               <span className="block text-gray-600 mb-1">Monto ({moneda === 'USD' ? '$' : 'S/'})</span>
               <input type="number" step="0.01" min="0" className="w-full border rounded px-3 py-2" value={monto} onChange={(e)=>setMonto(e.target.value)} placeholder="0.00" required />
             </label>
-          </div>
+          </div>}
 
           {!isCredito && concepto === 'pago_tarjeta' && moneda === 'PEN' && <label className="text-sm">
             <span className="block text-gray-600 mb-1">Tipo de cambio (S/ por $)</span>

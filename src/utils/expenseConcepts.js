@@ -56,7 +56,7 @@ export const getExpenseConceptCategory = (concept, categories = {}) => {
   return 'life';
 };
 
-export const isCapitalMovementConcept = (concept) => isLoanToClientConcept(concept) || isLoanReturnConcept(concept);
+export const isCapitalMovementConcept = (concept) => normalizeExpenseConcept(concept) === 'tipocambio' || isLoanToClientConcept(concept) || isLoanReturnConcept(concept);
 
 /** Devolución de un préstamo a cliente: entra al saldo del banco sin ser ingreso. */
 export const isLoanReturnConcept = (concept) => normalizeExpenseConcept(concept) === LOAN_RETURN;

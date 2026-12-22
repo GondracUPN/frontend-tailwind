@@ -1,6 +1,6 @@
 jest.mock('pdfjs-dist/webpack', () => ({ getDocument: jest.fn() }));
 
-import { buildCreditExpensesText, debitPendingBalance, groupAdvanceRows, receivedIncomeAmount } from './GastosPanel';
+import { calcularEfectivo, buildCreditExpensesText, debitPendingBalance, groupAdvanceRows, receivedIncomeAmount } from './GastosPanel';
 
 test('el efectivo solo suma lo depositado y muestra cuánto falta depositar', () => {
   const cash = { monto: 1000, salePaymentType: 'cash', saleReceivedAmount: '0.00' };
@@ -83,4 +83,14 @@ test('agrupa también el cierre histórico sin saleId sin duplicar el total', ()
   const details = { 10: { productoId: 279, ventaId: 405, precio: 2600, cobrado: 2600, falta: 0, estado: 'vendido', pagos: [{ banco: 'bcp' }] } };
   expect(groupAdvanceRows(rows, details)).toHaveLength(1);
   expect(groupAdvanceRows(rows, details)[0].__advanceGroup).toMatchObject({ received: 2600, paid: true });
+});
+
+test('tipocambio descuenta soles y suma dólares sin incluir otros pagos en USD', () => {
+  const rows = [
+    { metodoPago: 'debito', concepto: 'tipocambio', moneda: 'PEN', monto: '370.00', montoUsdAplicado: '100.00' },
+    { metodoPago: 'debito', concepto: 'pago_tarjeta', moneda: 'PEN', monto: '37', montoUsdAplicado: '10' },
+  ];
+  expect(calcularEfectivo(rows, { efectivoPen: 500, efectivoUsd: 20 })).toEqual({
+    efectivoPenCalc: '93.00', efectivoUsdCalc: '120.00',
+  });
 });

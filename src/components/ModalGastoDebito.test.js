@@ -82,3 +82,62 @@ test('Préstamo abre el formulario de capital y usa el registro de D.Extra', asy
   });
   expect(createExpenseWithDuplicateCheck).not.toHaveBeenCalled();
 });
+
+test('ofrece tipocambio sin catálogo y muestra ambos saldos del cambio', async () => {
+  render(<ModalGastoDebito onSaved={jest.fn()} />);
+  fireEvent.change(screen.getByLabelText('Concepto'), { target: { value: 'tipocambio' } });
+  fireEvent.change(screen.getByLabelText('Efectivo a cambiar (S/)'), { target: { value: '370' } });
+  fireEvent.change(screen.getByLabelText('Tipo de cambio (S/ por $)'), { target: { value: '3.7' } });
+  expect(screen.getByText('Efectivo: − S/ 370.00 · + $ 100.00')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+  await waitFor(() => expect(createExpenseWithDuplicateCheck).toHaveBeenCalledWith(
+    expect.objectContaining({ concepto: 'tipocambio', moneda: 'PEN', monto: 370, tipoCambioDia: 3.7, tarjeta: 'efectivo' }),
+    expect.any(Object),
+  ));
+});
+
+describe('Pago préstamo', () => {
+  const completed = { id: 1, name: 'Pagado', currency: 'PEN', months: 1, upcoming: [], payments: [] };
+  const bcp = { id: 2, name: 'BCP', currency: 'PEN', months: 12, upcoming: [{ dueDate: '2026-12-28', amount: 100.5 }], payments: [] };
+  const usd = { id: 3, name: 'Interbank', currency: 'USD', months: 6, upcoming: [{ dueDate: '2026-12-15', amount: 80 }], payments: [] };
+  const option = () => screen.queryByRole('option', { name: 'Pago préstamo' });
+
+  test('solo se ofrece con préstamos bancarios activos', () => {
+    const concepts = [{ value: 'cuota_prestamo', label: 'Cuota', appliesDebit: true }];
+    const { rerender } = render(<ModalGastoDebito loans={null} defaultConcept="cuota_prestamo" expenseConcepts={concepts} />);
+    expect(option()).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Cuota' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Concepto')).toHaveValue('comida');
+    rerender(<ModalGastoDebito loans={[completed]} />);
+    expect(option()).not.toBeInTheDocument();
+    rerender(<ModalGastoDebito loans={[completed, bcp]} />);
+    expect(option()).toBeInTheDocument();
+  });
+
+  test('paga la próxima cuota del préstamo elegido desde el banco indicado', async () => {
+    const post = jest.spyOn(api, 'post').mockResolvedValue({ id: 90 });
+    const onSaved = jest.fn();
+    render(<ModalGastoDebito userId={7} loans={[completed, bcp, usd]} onSaved={onSaved} />);
+    fireEvent.change(screen.getByLabelText('Concepto'), { target: { value: 'cuota_prestamo' } });
+    expect(screen.queryByRole('option', { name: 'Pagado' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pagar S/ 100.50' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Préstamo a pagar'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Cuenta de donde sale'), { target: { value: 'interbank' } });
+    fireEvent.change(screen.getByLabelText('Fecha de pago'), { target: { value: '2026-12-10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Pagar $ 80.00' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith());
+    expect(post).toHaveBeenCalledWith('/schedules/loans/3/payments?userId=7', {
+      dueDate: '2026-12-15', paidDate: '2026-12-10', expectedAmount: 80, banco: 'interbank',
+    });
+    expect(createExpenseWithDuplicateCheck).not.toHaveBeenCalled();
+  });
+
+  test('muestra el motivo si la cuota ya cambió', async () => {
+    jest.spyOn(api, 'post').mockRejectedValue(Object.assign(new Error(), { status: 409, data: { message: 'La próxima cuota cambió.' } }));
+    const onSaved = jest.fn();
+    render(<ModalGastoDebito defaultConcept="cuota_prestamo" loans={[bcp]} onSaved={onSaved} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Pagar S/ 100.50' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('La próxima cuota cambió.');
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+});

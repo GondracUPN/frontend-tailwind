@@ -1,4 +1,5 @@
 // src/components/ModalGastoDebito.jsx
+import CambioDolar, { dolaresRecibidos } from './CambioDolar';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { API_URL } from '../api';
 import { convertPenToUsd, TC_FIJO } from '../utils/tipoCambio';
@@ -9,6 +10,10 @@ import { currentMonthlyExpenseRows, restoreMonthlyExpense } from '../utils/month
 import { formatPending500, getPending500 } from '../utils/pending500';
 import { isCapitalMovementConcept, isLoanToClientConcept, LOAN_TO_CLIENT, normalizeDebitConcept } from '../utils/expenseConcepts';
 import { NuevoPrestamoForm } from './PrestamoClienteForms';
+import PagoPrestamoForm from './PagoPrestamoForm';
+
+// Cuota de un préstamo bancario (panel Préstamos), distinta del dinero prestado a personas.
+const LOAN_PAYMENT = 'cuota_prestamo';
 
 const BANKS_DEBITO = [
   { value: 'bcp', label: 'BCP' },
@@ -32,6 +37,7 @@ const BASE_CONCEPTOS_DEBITO = [
   { value: 'comida', label: 'Comida' },
   { value: 'gustos', label: 'Gustos' },
   { value: 'ingresos', label: 'Ingresos' },
+  { value: 'tipocambio', label: 'Tipocambio · Cambio de dólares' },
   { value: 'itf', label: 'ITF' },
   { value: 'bolsa', label: 'Bolsa' },
   { value: 'transporte', label: 'Transporte' },
@@ -91,11 +97,15 @@ export default function ModalGastoDebito({
   defaultPaymentCard = '',
   expenseConcepts = [],
   rows = [],
+  loans = [],
 }) {
-  const [concepto, setConcepto] = useState(() => toDebitConceptValue(defaultConcept));
+  const activeLoans = (loans ?? []).filter((loan) => loan.upcoming?.length > 0);
+  const [selectedConcept, setConcepto] = useState(() => toDebitConceptValue(defaultConcept));
+  // Sin préstamos activos no hay cuota que pagar: se vuelve al concepto inicial.
+  const concepto = selectedConcept === LOAN_PAYMENT && !activeLoans.length ? BASE_CONCEPTOS_DEBITO[0].value : selectedConcept;
   const customConcepts = useMemo(
     () => (Array.isArray(expenseConcepts) ? expenseConcepts : []).filter((item) => item.appliesDebit
-      && !isCapitalMovementConcept(item.value) && !isLoanToClientConcept(item.label)
+      && normConcept(item.value) !== LOAN_PAYMENT && !isCapitalMovementConcept(item.value) && !isLoanToClientConcept(item.label)
       && !BASE_CONCEPTOS_DEBITO.some((option) => normConcept(option.value) === normConcept(item.value)
         || normalizeDebitConcept(option.label) === normalizeDebitConcept(item.label))),
     [expenseConcepts],
@@ -112,6 +122,8 @@ export default function ModalGastoDebito({
   const [destinatario500, setDestinatario500] = useState('');
   const [fecha, setFecha] = useState(() => localDateInputValue());
   const [pagoObjetivo, setPagoObjetivo] = useState('PEN'); // 'PEN' | 'USD'
+  const esCambio = concepto === 'tipocambio';
+  const [tasaCambio, setTasaCambio] = useState('');
   const [banco, setBanco] = useState('bcp');
 
   const [cards, setCards] = useState([]);
@@ -280,6 +292,11 @@ export default function ModalGastoDebito({
     let bodyMoneda = moneda;
     let bodyMonto = n;
     const bodyExtra = {};
+    if (esCambio) {
+      if (!dolaresRecibidos(n, tasaCambio)) return setError('Revisa el monto y el tipo de cambio.');
+      bodyMoneda = 'PEN';
+      bodyExtra.tipoCambioDia = Number(tasaCambio);
+    }
     if (isBolsa) {
       if (moneda === 'PEN') {
         bodyMoneda = 'PEN';
@@ -307,7 +324,7 @@ export default function ModalGastoDebito({
       monto: bodyMonto,
       fecha,
       notas: isMensual ? String(detalleMensual).trim() : (nota ? String(nota).trim() : null),
-      tarjeta: banco,
+      tarjeta: esCambio ? 'efectivo' : banco,
       ...(isIngresoEn500 ? { cantidad500: Number(cantidad500) } : {}),
       ...(isIngresoEn500 ? { destinatario500 } : {}),
       ...(concepto === 'pago_tarjeta' ? { tarjetaPago: tarjetaPagar } : {}),
@@ -367,6 +384,7 @@ export default function ModalGastoDebito({
   };
   const conceptoOptions = [
     ...BASE_CONCEPTOS_DEBITO,
+    ...(activeLoans.length ? [{ value: LOAN_PAYMENT, label: 'Pago préstamo' }] : []),
     ...customConcepts.map((item) => ({ value: item.value, label: item.label })),
   ];
   const selectedCustomConcept = customConcepts.find((item) => item.value === normConcept(concepto));
@@ -394,6 +412,7 @@ export default function ModalGastoDebito({
 
   const pending500 = getPending500(monto, cantidad500);
   const loanSelected = concepto === LOAN_TO_CLIENT;
+  const loanPaymentSelected = concepto === LOAN_PAYMENT;
   const conceptField = (
     <label className="text-sm">
       <span className="block text-gray-600 mb-1">Concepto</span>
@@ -406,17 +425,20 @@ export default function ModalGastoDebito({
     <div className="fixed inset-0 z-50 bg-neutral-900/50 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" onClick={(e)=>{ if(e.target===e.currentTarget) onClose?.(); }}>
       <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl ring-1 ring-gray-200 p-6 relative max-h-[90vh] overflow-y-auto" onClick={(e)=>e.stopPropagation()}>
         <CloseX onClick={onClose} />
-        <h2 className="text-lg font-semibold mb-3">{loanSelected ? 'Registrar préstamo (Débito)' : 'Agregar gasto (Débito)'}</h2>
+        <h2 className="text-lg font-semibold mb-3">{loanSelected ? 'Registrar préstamo (Débito)' : loanPaymentSelected ? 'Pagar préstamo (Débito)' : 'Agregar gasto (Débito)'}</h2>
 
         {error && <div className="mb-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">{error}</div>}
 
         {loanSelected ? <>
           {conceptField}
           <NuevoPrestamoForm ownerUserId={userId} onCancel={onClose} onSaved={onSaved} />
+        </> : loanPaymentSelected ? <>
+          {conceptField}
+          <PagoPrestamoForm loans={activeLoans} userId={userId} onCancel={onClose} onSaved={onSaved} />
         </> : <form className="grid gap-3" onSubmit={submit}>
           {conceptField}
 
-          {showPagoTarjeta ? (
+          {esCambio ? <CambioDolar monto={monto} setMonto={setMonto} tasa={tasaCambio} setTasa={setTasaCambio} /> : showPagoTarjeta ? (
             <>
               <div className="flex gap-4">
                 <label className="text-sm inline-flex items-center gap-2">
@@ -618,11 +640,11 @@ export default function ModalGastoDebito({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="text-sm">
-              <span className="block text-gray-600 mb-1">{conceptoIsIncome ? 'Fecha de ingreso' : (concepto === 'pago_tarjeta' ? 'Fecha de pago' : 'Fecha de compra')}</span>
+              <span className="block text-gray-600 mb-1">{esCambio ? 'Fecha del cambio' : conceptoIsIncome ? 'Fecha de ingreso' : (concepto === 'pago_tarjeta' ? 'Fecha de pago' : 'Fecha de compra')}</span>
               <input type="date" className="w-full border rounded px-3 py-2" value={fecha} onChange={(e)=>setFecha(e.target.value)} />
             </label>
 
-            <label className="text-sm">
+            <label hidden={esCambio} className="text-sm">
               <span className="block text-gray-600 mb-1">{conceptoIsIncome ? 'Tarjeta (banco)' : 'Débito (banco)'}</span>
               <select className="w-full border rounded px-3 py-2" value={banco} onChange={(e)=>setBanco(e.target.value)}>
                 {BANKS_DEBITO.map(b => <option key={b.value} value={b.value}>{b.label}</option>)}

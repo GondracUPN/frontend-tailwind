@@ -72,6 +72,25 @@ const fmtPen = (value) => {
   return `S/ ${n.toFixed(2)}`;
 };
 
+export function calcularEfectivo(rows, wallet, categories) {
+  let pen = Number(wallet.efectivoPen || 0);
+  let usd = Number(wallet.efectivoUsd || 0);
+  for (const g of rows) {
+    if (g.metodoPago !== 'debito') continue;
+    const monto = Number(g.monto) || 0;
+    if (g.concepto === 'tipocambio') {
+      pen -= monto;
+      usd += Number(g.montoUsdAplicado) || 0;
+      continue;
+    }
+    const delta = isLoanReturnConcept(g.concepto) ? monto
+      : isIncomeExpenseConcept(g.concepto, categories) ? receivedIncomeAmount(g) : -monto;
+    if (g.moneda === 'USD') usd += delta;
+    else pen += delta;
+  }
+  return { efectivoPenCalc: pen.toFixed(2), efectivoUsdCalc: usd.toFixed(2) };
+}
+
 export const receivedIncomeAmount = (gasto) => {
   if (gasto?.salePaymentType) return Number(gasto.saleReceivedAmount) || 0;
   const quantity = Number(gasto?.cantidad500);
@@ -592,6 +611,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
     const n = String(c || '').toLowerCase().replace(/\s+/g,'_');
     if (n === 'gastos_recurrentes') return 'Gastos mensuales';
     if (n === 'cashback') return 'Devo/Cash';
+    if (n === 'tipocambio') return 'Tipocambio';
     if (n === 'bolsa') return 'Bolsa';
     if (n === 'itf') return 'ITF';
     if (n === 'cuota_prestamo') return 'Cuota de préstamo';
@@ -670,31 +690,10 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [token, targetUserId]);
 
-  // Efectivo calculado (PEN)
-  const efectivoPenCalc = useMemo(() => {
-    let delta = 0;
-    for (const g of rows) {
-      const m = Number(g.monto) || 0;
-      if (g.moneda === 'USD') continue;
-      if (g.metodoPago !== 'debito') continue;
-      if (isLoanReturnConcept(g.concepto)) delta += m;
-      else if (isIncomeExpenseConcept(g.concepto, conceptCategories)) delta += receivedIncomeAmount(g); else delta -= m;
-    }
-    return (Number(wallet.efectivoPen || 0) + delta).toFixed(2);
-  }, [rows, wallet.efectivoPen, conceptCategories]);
-
-  // Efectivo calculado (USD)
-  const efectivoUsdCalc = useMemo(() => {
-    let delta = 0;
-    for (const g of rows) {
-      const m = Number(g.monto) || 0;
-      if (g.moneda !== 'USD') continue;
-      if (g.metodoPago !== 'debito') continue;
-      if (isLoanReturnConcept(g.concepto)) delta += m;
-      else if (isIncomeExpenseConcept(g.concepto, conceptCategories)) delta += receivedIncomeAmount(g); else delta -= m;
-    }
-    return (Number(wallet.efectivoUsd || 0) + delta).toFixed(2);
-  }, [rows, wallet.efectivoUsd, conceptCategories]);
+  const { efectivoPenCalc, efectivoUsdCalc } = useMemo(
+    () => calcularEfectivo(rows, wallet, conceptCategories),
+    [rows, wallet, conceptCategories],
+  );
 
   const openDeb = () => setShowDeb(true);
   const openCre = () => setShowCre(true);
@@ -1117,6 +1116,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                     const isIncome = (isIncomeExpenseConcept(g.concepto, conceptCategories)
                       && normalizeExpenseConcept(g.concepto) !== 'cashback') || isLoanReturnConcept(g.concepto);
                     const displayedAmount = advanceGroup ? advanceGroup.received : g.salePaymentType ? receivedIncomeAmount(g) : g.monto;
+                    const usdEntra = isIncome || g.concepto === 'tipocambio';
                     const usdEquivalent = advanceGroup ? null : getDebitUsdEquivalent(g);
                     const loan = loansById.get(String(g.prestamoId ?? g.id));
                     const manualDebt = g.deudaManual ? extraDebts.find((debt) => debt.manualDebtId === g.id) : null;
@@ -1138,8 +1138,8 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                             {manualDebt ? `Pagado ${fmtMoney(g.moneda, manualDebt.received)}` : fmtSignedMoney(g.moneda, displayedAmount, isIncome ? '+' : '-')}
                           </div>
                           {usdEquivalent != null && (
-                            <div className={`mt-0.5 text-xs font-normal ${isIncome ? 'text-emerald-600' : 'text-red-600'}`}>
-                              {isIncome ? '+' : '-'} $ {Math.abs(usdEquivalent).toFixed(2)}
+                            <div className={`mt-0.5 text-xs font-normal ${usdEntra ? 'text-emerald-600' : 'text-red-600'}`}>
+                              {usdEntra ? '+' : '-'} $ {Math.abs(usdEquivalent).toFixed(2)}
                             </div>
                           )}
                           {pending && pending.amount > 0 && (
@@ -1362,6 +1362,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
       {showDeb && (
         <ModalGastoDebito
           userId={targetUserId}
+          loans={loans}
           expenseConcepts={expenseConcepts}
           rows={rows}
           defaultConcept={debitConceptFilter !== 'all' ? debitConceptFilter : ''}
