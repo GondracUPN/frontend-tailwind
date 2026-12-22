@@ -227,13 +227,13 @@ function Conciliacion({ ventaId, cuentas, onDone }) {
   );
 }
 
-export default function PagosVenta({ ventaId, onChanged, compact = false, onOpenReserva }) {
+export default function PagosVenta({ ventaId, onChanged, compact = false, onOpenReserva, iniciarPago = false }) {
   const [data, setData] = useState(null);
   const [cuentas, setCuentas] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [sinPermiso, setSinPermiso] = useState(false);
-  const [nuevoPago, setNuevoPago] = useState(false);
+  const [nuevoPago, setNuevoPago] = useState(iniciarPago);
   const [accion, setAccion] = useState(null); // { pagoId, tipo }
   const [accesorios, setAccesorios] = useState(false);
   const [reserva, setReserva] = useState(null);

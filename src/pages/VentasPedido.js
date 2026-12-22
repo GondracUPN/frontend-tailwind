@@ -1,8 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FiFileText } from 'react-icons/fi';
 import SaldosClientesPedido from '../components/finanzas/SaldosClientesPedido';
 import ProductosPedidoPendientes from '../components/finanzas/ProductosPedidoPendientes';
-import { money } from '../components/finanzas/ui';
+import PagosVenta from '../components/finanzas/PagosVenta';
+import PanelVentaCuotas from '../components/ventas/PanelVentaCuotas';
+import ModalAdelantoCreate from '../components/ModalAdelantoCreate';
+import { AccionesPedido, DialogoPedido, EtapaPedido, etapaPedido } from '../components/finanzas/AccionesPedido';
+import { ErrorBox, money } from '../components/finanzas/ui';
+import { limpiarError, sesionFinanciera } from '../services/finanzas';
+import api from '../api';
 import { getPedidoSalesSummary, invalidateAnalyticsCache } from '../services/analytics';
+
+const ModalFacu = React.lazy(() => import('../components/ModalFacu'));
 
 const fecha = value => {
   const dia = String(value || '').slice(0, 10);
@@ -32,6 +41,10 @@ export default function VentasPedido({ setVista }) {
   const [clienteFiltro, setClienteFiltro] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [accion, setAccion] = useState(null);
+  const [marcando, setMarcando] = useState(null);
+  const [errorAccion, setErrorAccion] = useState('');
+  const esAdmin = sesionFinanciera().esAdmin;
   const solicitud = useRef({ version: 0 });
   const cargar = useCallback(async () => {
     const actual = ++solicitud.current.version;
@@ -123,23 +136,32 @@ export default function VentasPedido({ setVista }) {
  const renderPedidoMoney = (row, field) =>
  row.estadoPago === 'sin_pago' && !row.ventaId ? '-' : <Currency v={row?.[field]} />;
  const renderPedidoEstado = (row) => {
- const estado = row?.estadoPedido || row?.estadoPago;
- if (estado === 'cancelado_entregado') return { label: 'Cancelado y entregado', cls: 'bg-emerald-100 text-emerald-700' };
- if (estado === 'cancelado_en_camino') return { label: 'Cancelado en camino', cls: 'bg-sky-100 text-sky-700' };
- if (estado === 'recogido_sin_pago') return { label: 'Recogido sin pago', cls: 'bg-red-100 text-red-700' };
- if (estado === 'recogido_con_adelanto') return { label: 'Recogido con adelanto', cls: 'bg-orange-100 text-orange-700' };
- if (estado === 'en_camino_con_adelanto') return { label: 'En camino con adelanto', cls: 'bg-amber-100 text-amber-700' };
- if (estado === 'en_camino_sin_pago') return { label: 'En camino sin pago', cls: 'bg-yellow-100 text-yellow-700' };
- if (row.estadoPago === 'pagado') return { label: 'Cancelado', cls: 'bg-emerald-100 text-emerald-700' };
- if (row.estadoPago === 'adelanto') return { label: 'Con adelanto', cls: 'bg-amber-100 text-amber-700' };
+ if (row.estadoPago === 'pagado') return { label: 'Pagado', cls: 'bg-emerald-100 text-emerald-700' };
+ if (row.estadoPago === 'adelanto') return { label: 'Pagó una parte', cls: 'bg-amber-100 text-amber-700' };
  return { label: 'Sin pago', cls: 'bg-red-100 text-red-700' };
  };
-
-
-
-
-
-
+ const pedidosSinReembolso = useMemo(
+ () => pedidoResumen.rows.filter(row => !row.tieneReembolso),
+ [pedidoResumen.rows],
+ );
+ const pedidoPorEntregarRows = useMemo(
+ () => pedidosSinReembolso.filter(row => row.entregado === false && etapaPedido(row) === 3), // En Lima
+ [pedidosSinReembolso],
+ );
+ const cerrarAccion = useCallback(() => setAccion(null), []);
+ const marcarEntrega = async (row, entregado) => {
+ setMarcando(row.id);
+ setErrorAccion('');
+ try {
+ await api.patch('/ventas/a-pedido/entrega', { ...(row.ventaId ? { ventaId: row.ventaId } : { adelantoId: row.adelantoId }), entregado });
+ await cargar();
+ } catch (e) { setErrorAccion(limpiarError(e)); }
+ finally { setMarcando(null); }
+ };
+ const renderAcciones = (row) => esAdmin ? <AccionesPedido row={row} ocupado={marcando === row.id} onEntrega={marcarEntrega}
+ onPagar={(r) => setAccion({ tipo: 'pago', row: r })} /> : null;
+ const tablaProps = { loading: pedidoLoading, fmtDate, renderEstado: renderPedidoEstado, renderMoney: renderPedidoMoney,
+ renderEtapa: (row) => <EtapaPedido row={row} />, etapaDe: etapaPedido, renderAcciones };
 
  return <main className="min-h-screen bg-gray-50 p-4 sm:p-6"><div className="mx-auto max-w-7xl">
 <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -160,6 +182,11 @@ export default function VentasPedido({ setVista }) {
  <h2 className="text-lg font-semibold">Ventas a pedido</h2>
  <div className="text-sm text-gray-500">{clienteFiltro || 'Todos los clientes'} · {pedidoResumen.totals.compras} {pedidoResumen.totals.compras === 1 ? 'compra' : 'compras'} · {pedidoResumen.totals.unidadesVendidas} {pedidoResumen.totals.unidadesVendidas === 1 ? 'unidad vendida' : 'unidades vendidas'}</div>
  </div>
+ <div className="flex flex-wrap items-center gap-2">
+ <button type="button" onClick={() => setAccion({ tipo: 'factura' })} disabled={pedidoLoading || !pedidosSinReembolso.length}
+ className="inline-flex whitespace-nowrap items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-60">
+ <FiFileText /> Factura US
+ </button>
  <button
  className="px-3 py-1.5 rounded border text-sm bg-white hover:bg-gray-50 disabled:opacity-60"
  onClick={loadPedido}
@@ -167,6 +194,10 @@ export default function VentasPedido({ setVista }) {
  >
  {pedidoLoading ? 'Actualizando...' : 'Actualizar'}
  </button>
+ </div>
+ {accion?.tipo === 'factura' && <React.Suspense fallback={<span>Cargando factura…</span>}>
+ <ModalFacu pedidoRows={pedidosSinReembolso} onClose={() => setAccion(null)} />
+ </React.Suspense>}
  </div>
 
  {pedidoError ? <div className="mb-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{pedidoError}</div> : null}
@@ -241,14 +272,20 @@ export default function VentasPedido({ setVista }) {
  </div>
  </div>
 
- <div className="grid grid-cols-1 2xl:grid-cols-2 gap-6">
+ <ErrorBox error={errorAccion} />
+ <div className="grid grid-cols-1 gap-6">
  <div className="bg-white rounded-xl border shadow-sm p-5">
- <h3 className="text-base font-semibold mb-3">Productos en camino y faltos de pago</h3>
- <ProductosPedidoPendientes rows={pedidoCaminoRows} loading={pedidoLoading} fmtDate={fmtDate} renderEstado={renderPedidoEstado} renderMoney={renderPedidoMoney} />
+ <h3 className="text-base font-semibold mb-3">Faltan entregar al cliente ({pedidoPorEntregarRows.length})</h3>
+ <ProductosPedidoPendientes rows={pedidoPorEntregarRows} soloDeuda={false} etiqueta="Pedidos por entregar" vacio="No hay pedidos en Lima pendientes de entrega en este rango." {...tablaProps} />
  </div>
 
  <div className="bg-white rounded-xl border shadow-sm p-5">
- <h3 className="text-base font-semibold mb-3">Productos cancelados y entregados</h3>
+ <h3 className="text-base font-semibold mb-3">Productos faltos de pago</h3>
+ <ProductosPedidoPendientes rows={pedidoCaminoRows} {...tablaProps} />
+ </div>
+
+ <div className="bg-white rounded-xl border shadow-sm p-5">
+ <h3 className="text-base font-semibold mb-3">Productos pagados</h3>
  <div className="overflow-x-auto">
  <table className="min-w-full text-sm">
  <thead>
@@ -258,12 +295,14 @@ export default function VentasPedido({ setVista }) {
  <th className="py-2 pr-4">SKU</th>
  <th className="py-2 pr-4">Producto</th>
  <th className="py-2 pr-4">Unidades</th>
- <th className="py-2 pr-4">Estado</th>
+ <th className="py-2 pr-4">Pago</th>
+ <th className="py-2 pr-4">Envío</th>
  <th className="py-2 pr-4">Venta</th>
  <th className="py-2 pr-4">Adelanto</th>
  <th className="py-2 pr-4">Saldo</th>
  <th className="py-2 pr-4">Ganancia</th>
  <th className="py-2 pr-4">Porcentaje</th>
+ <th className="py-2 pr-4">Acciones</th>
  </tr>
  </thead>
  <tbody>
@@ -280,20 +319,22 @@ export default function VentasPedido({ setVista }) {
  <td className="py-2 pr-4">{row.producto || '-'}</td>
  <td className="py-2 pr-4">{row.cantidad ?? 1}</td>
  <td className="py-2 pr-4">
- <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${estado.cls}`}>
+ <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${estado.cls}`}>
  {estado.label}
  </span>
  </td>
+ <td className="py-2 pr-4"><EtapaPedido row={row} /></td>
  <td className="py-2 pr-4"><Currency v={row.montoVenta} /></td>
  <td className="py-2 pr-4"><Currency v={row.montoAdelanto} /></td>
  <td className="py-2 pr-4"><Currency v={row.saldo} /></td>
  <td className="py-2 pr-4"><Currency v={row.ganancia} /></td>
  <td className="py-2 pr-4"><Percent v={row.markupPct} /></td>
+ <td className="py-2 pr-4">{renderAcciones(row)}</td>
  </tr>
  );
  }) : (
  <tr>
- <td className="py-3 text-gray-500" colSpan={11}>{pedidoLoading ? 'Cargando vendidos...' : 'No hay productos vendidos y entregados en este período.'}</td>
+ <td className="py-3 text-gray-500" colSpan={13}>{pedidoLoading ? 'Cargando vendidos...' : 'No hay productos pagados en este período.'}</td>
  </tr>
  )}
  </tbody>
@@ -302,5 +343,11 @@ export default function VentasPedido({ setVista }) {
  </div>
  </div>
  </div>
+ {accion?.tipo === 'pago' && accion.row.ventaId && <DialogoPedido titulo={`Pago · ${accion.row.codigoProducto} · ${accion.row.cliente}`} onClose={cerrarAccion}>
+ <p className="text-sm text-gray-500">Puedes cambiar el importe para registrar solo una parte; el resto queda como deuda.</p>
+ <PagosVenta ventaId={accion.row.ventaId} compact iniciarPago onChanged={cargar} />
+ </DialogoPedido>}
+ {accion?.tipo === 'pago' && !accion.row.ventaId && accion.row.adelantoId && <PanelVentaCuotas adelantoId={accion.row.adelantoId} iniciarPago onClose={cerrarAccion} onChanged={cargar} />}
+ {accion?.tipo === 'pago' && !accion.row.ventaId && !accion.row.adelantoId && <ModalAdelantoCreate producto={{ id: accion.row.productoId }} onClose={cerrarAccion} onSaved={cerrarAccion} />}
 </div></main>;
 }

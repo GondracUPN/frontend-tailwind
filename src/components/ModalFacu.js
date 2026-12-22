@@ -278,7 +278,13 @@ function buildModalContentHTML({
 `.trim();
 }
 
-export default function ModalFacu({ onClose, inventoryMode = false, codeSearch = false, inventoryEntries = [] }) {
+function pedidoAmount(row) {
+  const paid = Number(row.montoAdelanto || 0);
+  const amount = paid > 0 ? paid : Number(row.montoVenta || 0);
+  return { amount, label: `${paid > 0 ? "Pagado" : "Venta"} S/ ${amount.toFixed(2)}` };
+}
+
+export default function ModalFacu({ onClose, inventoryMode = false, codeSearch = false, inventoryEntries = [], pedidoRows }) {
   const [seller, setSeller] = useState("961firstave");
   const [placedOn, setPlacedOn] = useState("");
   const [orderNumber, setOrderNumber] = useState("");
@@ -299,9 +305,10 @@ export default function ModalFacu({ onClose, inventoryMode = false, codeSearch =
 
   const loadInventoryProduct = async () => {
     const match = String(productCode || "").trim().match(/(\d+)/);
-    const productId = match ? Number(match[1]) : 0;
+    const pedido = pedidoRows?.find(row => row.id === productCode);
+    const productId = pedidoRows ? pedido?.productoId : Number(match?.[1]);
     if (!productId) {
-      setProductLookupStatus("Ingresa un Code válido, por ejemplo MS-266.");
+      setProductLookupStatus(pedidoRows ? "Selecciona un pedido." : "Ingresa un Code válido, por ejemplo MS-266.");
       return;
     }
     setProductLookupLoading(true);
@@ -323,14 +330,28 @@ export default function ModalFacu({ onClose, inventoryMode = false, codeSearch =
     const producto = entry.producto || {};
     const ficha = entry.ficha || {};
     const basePrice = Number(producto?.valor?.valorProducto || 0);
-    setProductCode(`MS-${producto.id}`);
+    if (!pedido) setProductCode(`MS-${producto.id}`);
     setItemNameBase(buildInventoryProductName(producto));
     setSerialNumber(String(ficha.serial || ""));
     setImei1(String(ficha.imei || ""));
     setImei2(String(ficha.imei2 || ""));
-    setPrice((basePrice * 1.25).toFixed(2));
     setPlacedOn(String(producto?.valor?.fechaCompra || "").slice(0, 10));
-    setProductLookupStatus(`Producto MS-${producto.id} cargado. Precio sugerido: valor del producto + 25%.`);
+    if (pedido) {
+      const { amount, label } = pedidoAmount(pedido);
+      const usd = amount / 3.5;
+      const maxDiscount = Math.min(100, Math.floor(usd - 0.005));
+      if (Number.isFinite(amount) && maxDiscount >= 20) {
+        const discount = 20 + Math.floor(Math.random() * (maxDiscount - 19));
+        setPrice((usd - discount).toFixed(2));
+        setProductLookupStatus(`${pedido.codigoProducto} · ${label} ÷ 3.5 − US$ ${discount}. Precio sugerido editable.`);
+      } else {
+        setPrice("");
+        setProductLookupStatus("No se puede sugerir un precio positivo con este importe y un descuento mínimo de US$ 20.");
+      }
+    } else {
+      setPrice((basePrice * 1.25).toFixed(2));
+      setProductLookupStatus(`Producto MS-${producto.id} cargado. Precio sugerido: valor del producto + 25%.`);
+    }
     setProductLookupLoading(false);
   };
 
@@ -358,6 +379,7 @@ export default function ModalFacu({ onClose, inventoryMode = false, codeSearch =
     [casilleroKey, customCasilleroName]
   );
 
+  const incompletePedido = Boolean(pedidoRows && (productLookupLoading || !itemNameBase || !(Number(price) > 0)));
   const html = useMemo(
     () =>
       buildModalContentHTML({
@@ -424,7 +446,7 @@ export default function ModalFacu({ onClose, inventoryMode = false, codeSearch =
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-b">
-          <h2 className="text-base font-semibold">{inventoryMode ? "Factura US desde Inventario" : "Generar FACU - Printer friendly (solo textos)"}</h2>
+          <h2 className="text-base font-semibold">{pedidoRows ? "Factura US desde Ventas a pedido" : inventoryMode ? "Factura US desde Inventario" : "Generar FACU - Printer friendly (solo textos)"}</h2>
           <div className="flex items-center">
             <button onClick={onClose} className="text-gray-700 hover:text-black text-sm" aria-label="Close modal">&lt; Back</button>
           </div>
@@ -432,18 +454,37 @@ export default function ModalFacu({ onClose, inventoryMode = false, codeSearch =
 
         <div className="flex-1 overflow-y-auto">
           <div className="grid gap-4 p-4 sm:p-6 border-b">
-            {(inventoryMode || codeSearch) && (
+            {(inventoryMode || codeSearch || pedidoRows) && (
               <div className="rounded-xl border border-blue-200 bg-blue-50 p-3">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
                   <label className="min-w-0 flex-1 text-sm">
                     <span className="mb-1 block font-medium text-blue-950">Code del producto</span>
-                    <input
+                    {pedidoRows ? (
+                      <select className="input w-full bg-white" value={productCode} disabled={productLookupLoading}
+                        onChange={e => {
+                          setProductCode(e.target.value);
+                          setProductLookupStatus("");
+                          setItemNameBase("");
+                          setSerialNumber("");
+                          setImei1("");
+                          setImei2("");
+                          setPlacedOn("");
+                          setPrice("");
+                        }}>
+                        <option value="">Selecciona un pedido</option>
+                        {pedidoRows.map(row => (
+                          <option key={row.id} value={row.id}>
+                            {row.codigoProducto} · {row.producto} · {row.cliente} · {row.fecha} · {pedidoAmount(row).label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : <input
                       value={productCode}
                       onChange={(e) => { setProductCode(e.target.value); setProductLookupStatus(""); }}
                       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); loadInventoryProduct(); } }}
                       className="input bg-white font-mono"
                       placeholder="MS-123"
-                    />
+                    />}
                   </label>
                   <button type="button" onClick={loadInventoryProduct} disabled={productLookupLoading} className="h-10 rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-wait disabled:opacity-60">
                     {productLookupLoading ? "Buscando..." : "Cargar producto"}
@@ -553,11 +594,11 @@ export default function ModalFacu({ onClose, inventoryMode = false, codeSearch =
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button onClick={copySelector} className="px-3 py-1.5 rounded border border-gray-300 text-sm hover:bg-gray-50 h-9">Copiar selector</button>
-                <button onClick={copyHTML} className="px-3 py-1.5 rounded bg-black text-white text-sm hover:bg-gray-900 h-9">Copiar HTML</button>
+                <button disabled={incompletePedido} onClick={copyHTML} className="px-3 py-1.5 rounded bg-black text-white text-sm hover:bg-gray-900 h-9 disabled:opacity-50">Copiar HTML</button>
                 <button
                   type="button"
                   onClick={publishTemplate}
-                  disabled={publishingTemplate}
+                  disabled={publishingTemplate || incompletePedido}
                   className={`px-3 py-1.5 rounded text-sm h-9 border transition ${
                     publishingTemplate
                       ? "bg-blue-300 text-white border-blue-300"
