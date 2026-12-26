@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../api';
 import { notifySalesChanged } from '../utils/salesSync';
+import EntregaControl from './EntregaControl';
+import { costoEntrega, cuerpoEntrega, entregaValida } from '../utils/entrega';
 import AccesoriosStockVenta, { seleccionAccesoriosStock } from './AccesoriosStockVenta';
 
 const eventLabel = (event) => event.eventType === 'sale.cancelled' ? 'Anulación' : 'Venta';
@@ -78,6 +80,13 @@ function PaymentParts({ sku, values, selectedTypes, onSelect, onRemove, onChange
   </div>;
 }
 
+function DiferenciaEntrega({ valor }) {
+  if (toCents(valor) === 0) return <p className="mt-1 text-xs text-slate-600">Cobrado igual a lo gastado</p>;
+  return <p className={`mt-1 text-xs ${valor > 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+    {valor > 0 ? 'Sobran' : 'Faltan'} S/ {Math.abs(valor).toFixed(2)} frente a lo cobrado
+  </p>;
+}
+
 export default function CatalogSalesPending() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -100,6 +109,8 @@ export default function CatalogSalesPending() {
   const [manual, setManual] = useState({ productId: '', seller: '', amount: '', exchangeRate: '3.7', soldAt: '', incomeBank: 'bcp' });
   const [manualPayments, setManualPayments] = useState({});
   const [manualSelection, setManualSelection] = useState([]);
+  const [manualEntrega, setManualEntrega] = useState({});
+  const [entregas, setEntregas] = useState({});
 
   const refresh = useCallback(async () => {
     try {
@@ -204,10 +215,19 @@ export default function CatalogSalesPending() {
       alert('Distribuye el precio completo entre las formas de cobro seleccionadas.');
       return;
     }
+    const entrega = entregas[event.id] || {};
+    const cobrada = Number(event.payload?.deliveryCost) || 0;
+    if (action === 'confirm' && !isCancellation && !entregaValida(entrega)) {
+      alert('Ingresa cuánto costó el taxi del delivery.');
+      return;
+    }
+    const detalleDelivery = `${cobrada > 0 ? `\nEntrega cobrada aparte: S/ ${cobrada.toFixed(2)}.` : ''}${entrega.medio
+      ? `\nDelivery real: S/ ${costoEntrega(entrega).toFixed(2)}.`
+      : cobrada > 0 ? '\nAún no pusiste cuánto costó el delivery; podrás ponerlo luego en Ganancias.' : ''}`;
     const message = action === 'confirm'
       ? isCancellation
         ? `¿Confirmar la anulación de la venta ${event.sku}? Servicios restaurará el stock correspondiente.`
-        : `¿Confirmar la venta ${event.sku} por S/ ${Number(event.amount).toFixed(2)} con tipo de cambio ${exchangeRate.toFixed(4)}?${detalleEntrega}`
+        : `¿Confirmar la venta ${event.sku} por S/ ${Number(event.amount).toFixed(2)} con tipo de cambio ${exchangeRate.toFixed(4)}?${detalleEntrega}${detalleDelivery}`
       : `¿Rechazar esta ${isCancellation ? 'anulación' : 'venta'}?`;
     if (!window.confirm(message)) return;
     if (!startBusy(event.id)) return;
@@ -216,6 +236,7 @@ export default function CatalogSalesPending() {
         `/integrations/catalog-sales/${event.id}/${action}`,
         action === 'confirm' && !isCancellation ? {
           exchangeRate, incomeBank, incomeParts,
+          ...(entrega.medio ? { entrega: cuerpoEntrega(entrega) } : {}),
           ...seleccionAccesoriosStock(enviarSeleccion ? stock : undefined, excluidos),
         } : {},
       );
@@ -289,22 +310,37 @@ export default function CatalogSalesPending() {
       setError('Selecciona la cuenta de débito para el cobro.');
       return;
     }
+    if (!entregaValida(manualEntrega)) {
+      setError('Ingresa cuánto costó el taxi del delivery.');
+      return;
+    }
     if (!window.confirm(`¿Registrar la venta de ${product.codigoInventario || product.id} por S/ ${amount.toFixed(2)}?`)) return;
     setManualSaving(true);
     setError('');
     try {
-      await api.post('/ventas', {
+      const saved = await api.post('/ventas', {
         productoId: product.id, fechaVenta: manual.soldAt, precioVenta: amount, tipoCambio: exchangeRate,
         vendedor: manual.seller, incomeBank: manual.incomeBank, incomeParts,
         incomeSku: `MS-${product.codigoInventario || product.id}`,
       });
+      // La venta ya quedó registrada: si falla el delivery no se debe repetir.
+      let avisoEntrega = '';
+      if (manualEntrega.medio) {
+        try {
+          await api.patch(`/ventas/${saved.id}/delivery`, cuerpoEntrega(manualEntrega));
+        } catch {
+          avisoEntrega = 'La venta se registró, pero no el costo del delivery. Agrégalo en Ganancias.';
+        }
+      }
       setShowManual(false);
+      setManualEntrega({});
       setManualPayments({});
       setManualSelection([]);
       setManual({ productId: '', seller: '', amount: '', exchangeRate: '3.7', soldAt: '', incomeBank: 'bcp' });
       notifySalesChanged({ source: 'manual-catalog-sale', action: 'create', productoId: product.id });
       window.dispatchEvent(new Event('productos-updated'));
       await refresh();
+      if (avisoEntrega) setError(avisoEntrega);
     } catch (err) {
       setError(err?.message || 'No se pudo registrar la venta.');
     } finally {
@@ -362,6 +398,8 @@ export default function CatalogSalesPending() {
               </select>
             </label>} />
         </div>
+        <div className="text-sm"><p className="mb-1">Costo real del delivery</p>
+          <EntregaControl etiqueta="la venta manual" value={manualEntrega} onChange={setManualEntrega} disabled={manualSaving} /></div>
         <button type="submit" aria-busy={manualSaving} disabled={manualSaving || manualLoading} className="rounded bg-emerald-700 px-4 py-2 font-medium text-white disabled:opacity-50">{manualSaving ? 'Registrando...' : 'Registrar venta'}</button>
       </form>}
 
@@ -377,6 +415,7 @@ export default function CatalogSalesPending() {
                 <th className="p-3">Operación</th>
                 <th className="p-3">SKU</th>
                 <th className="p-3">Monto</th>
+                <th className="p-3">Delivery real</th>
                 <th className="p-3">Forma de cobro</th>
                 <th className="p-3">T. cambio</th>
                 <th className="p-3">Fecha</th>
@@ -422,7 +461,20 @@ export default function CatalogSalesPending() {
                       </div>
                     )}
                   </td>
-                  <td className="p-3">S/ {Number(event.amount).toFixed(2)}</td>
+                  <td className="p-3">
+                    S/ {Number(event.amount).toFixed(2)}
+                    {event.eventType === 'sale.created' && Number(event.payload?.deliveryCost) > 0 && (
+                      <span className="mt-1 block whitespace-nowrap text-xs text-slate-600" title="Lo pagó el cliente por la entrega. No entra en el cobro ni en la ganancia.">
+                        + Entrega S/ {Number(event.payload.deliveryCost).toFixed(2)} aparte
+                      </span>
+                    )}
+                  </td>
+                  <td className="p-3 align-top">{event.eventType === 'sale.created' ? <>
+                    <EntregaControl etiqueta={`la entrega de ${event.sku}`} value={entregas[event.id]} disabled={busyIds.has(event.id)}
+                      onChange={(value) => setEntregas((current) => ({ ...current, [event.id]: value }))} />
+                    {entregas[event.id]?.medio && entregaValida(entregas[event.id]) && <DiferenciaEntrega
+                      valor={(Number(event.payload?.deliveryCost) || 0) - costoEntrega(entregas[event.id])} />}
+                  </> : '-'}</td>
                   <td className="p-3 align-top">{event.eventType === 'sale.created' ? <PaymentParts sku={event.sku} values={payments[event.id]}
                     selectedTypes={paymentSelections[event.id] || []} total={event.amount}
                     onSelect={(type, remainder) => { setPaymentSelections((current) => ({ ...current, [event.id]: [...(current[event.id] || []), type] })); if (remainder > 0) setPayments((current) => ({ ...current, [event.id]: { ...current[event.id], [type]: String(remainder) } })); }}

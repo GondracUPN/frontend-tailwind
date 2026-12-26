@@ -3,6 +3,8 @@ import useAccionEnCurso from '../hooks/useAccionEnCurso';
 import React, { useState, useEffect } from 'react';
 import api from '../api';
 import ModalCloseButton from './ModalCloseButton';
+import EntregaControl from './EntregaControl';
+import { cuerpoEntrega, entregaGuardada, entregaValida } from '../utils/entrega';
 
 const SHIPPING_FIELDS = ['costoEnvio', 'costoEnvioProrrateado'];
 const RATE_FIELDS = ['peso', 'valorDec', 'fechaCompra'];
@@ -20,6 +22,8 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
   });
   const [manual, setManual] = useState({});
   const [quote, setQuote] = useState(null);
+  // null = sin tocar: así no se pisa la parte de un viaje compartido con otros productos.
+  const [entrega, setEntrega] = useState(null);
   const compraLima = producto?.origen === 'compra_lima';
   const savedValue = producto?.valor;
   const rateChanged = Boolean(!compraLima && savedValue && (
@@ -36,6 +40,7 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
   useEffect(() => {
     if (!producto) return;
     setManual({});
+    setEntrega(null);
     const v = producto.valor || {};
     setForm({
       valorProducto: v.valorProducto ?? '',
@@ -87,6 +92,10 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
     alert('Ingresa el precio de la compra en soles.');
     return;
   }
+  if (entrega && !entregaValida(entrega)) {
+    alert('Ingresa cuánto costó el taxi del delivery.');
+    return;
+  }
   try {
     const payload = {
       valor: {
@@ -100,6 +109,8 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
         } : {}),
       }
     };
+    // Primero el delivery: la respuesta de costos ya lo trae actualizado.
+    if (entrega) await api.patch('/productos/delivery', { productoIds: [producto.id], ...cuerpoEntrega(entrega) });
     const updated = await api.patch(`/productos/${producto.id}`, payload);
     onSaved(updated);
     onClose();
@@ -142,6 +153,13 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
               />
             </div>
           ))}
+          <div>
+            <p className="block font-medium mb-1">Delivery para traer la compra</p>
+            <EntregaControl etiqueta="la compra" value={entrega || entregaGuardada(producto)} onChange={setEntrega} disabled={ocupado('guardar')} />
+            <p className="mt-1 text-xs text-slate-600">
+              {producto.entregaCosto != null && !entrega ? `Registrado: S/ ${Number(producto.entregaCosto).toFixed(2)}. ` : ''}Va aparte: no cambia el costo ni la ganancia.
+            </p>
+          </div>
         </div>
         <div className="flex justify-end mt-6 space-x-2">
           <button

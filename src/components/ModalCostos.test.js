@@ -70,3 +70,20 @@ test('una compra en Lima permite editar el precio en soles y bloquea los datos d
   }));
   expect(api.get).not.toHaveBeenCalled();
 });
+
+test('guarda el delivery de la compra solo si se cambia', async () => {
+  api.patch.mockReset().mockResolvedValue({ id: 8 });
+  const producto = { id: 8, origen: 'compra_lima', entregaMedio: 'metropolitano', entregaCosto: '1.40', valor: { valorProducto: 100, fechaCompra: '2026-08-01' } };
+  const { unmount } = render(<ModalCostos producto={producto} onSaved={jest.fn()} onClose={jest.fn()} />);
+  expect(screen.getByText(/Registrado: S\/ 1\.40/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+  await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+  expect(api.patch.mock.calls[0][0]).toBe('/productos/8');
+  unmount();
+
+  render(<ModalCostos producto={producto} onSaved={jest.fn()} onClose={jest.fn()} />);
+  fireEvent.change(screen.getByLabelText('Medio de la compra'), { target: { value: 'taxi' } });
+  fireEvent.change(screen.getByLabelText('Costo del taxi de la compra'), { target: { value: '22' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+  await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/productos/delivery', { productoIds: [8], medio: 'taxi', costo: 22 }));
+});

@@ -9,7 +9,7 @@ const dateLabel = (value) => {
 };
 const normalize = (value) => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-export default function AccessorySalesPanel({ id, seller, period, groups, onEdit, onResolve }) {
+export default function AccessorySalesPanel({ id, seller, period, groups, onEdit, onResolve, onDelivery }) {
   const [query, setQuery] = useState('');
   const filtered = groups.filter((group) => normalize(group.name).includes(normalize(query.trim())));
 
@@ -48,6 +48,7 @@ export default function AccessorySalesPanel({ id, seller, period, groups, onEdit
                     </div>
                     {sale.equipo ? <p className="mt-2 text-xs text-slate-600">Incluido con {formatProfitProductName(sale.equipo)} · Ganancia {sale.costoPendiente ? 'pendiente' : formatDisplayMoney(revenue - Number(sale.costoVendido) * Number(sale.__share ?? 1))}</p> : <div className="mt-3 flex flex-wrap gap-2">
                       <button type="button" onClick={() => onEdit(sale)} className="min-h-[40px] rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700">Editar</button>
+                      {onDelivery && <button type="button" onClick={() => onDelivery(sale)} className="min-h-[40px] rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700">Delivery{sale.entregaCosto != null ? ` ${formatDisplayMoney(sale.entregaCosto)}` : ''}</button>}
                       <button type="button" onClick={() => onResolve(sale)} className="min-h-[40px] rounded-lg px-3 text-xs font-medium text-rose-700 hover:bg-rose-50">Devolver / corregir</button>
                     </div>}
                   </li>;

@@ -6,6 +6,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActionButton, PageHeader, StatCard, LoadingState, ErrorState, formatDisplayMoney } from '../components/ui/VisualUI';
 import api from '../api';
 import ModalVenta from '../components/ModalVenta';
+import ModalEntregaVenta from '../components/ModalEntregaVenta';
+import { MEDIOS_ENTREGA } from '../utils/entrega';
 import { formatProfitProductName } from '../utils/productName';
 import { ajusteReparto } from '../utils/repartoVenta';
 
@@ -384,6 +386,7 @@ export default function Ganancias({ setVista }) {
             </div>
           </div>
         </div>
+        <ResumenDelivery ventas={ventasGlobalFiltradas} rango={rangoGlobal} />
       </div>
 
       {/* Ventas sin vendedor */}
@@ -508,6 +511,55 @@ function Kpi({ titulo, valor }) {
   return <StatCard title={titulo} value={valor} />;
 }
 
+function ResumenDelivery({ ventas, rango }) {
+  const [compras, setCompras] = useState(null);
+  const query = rango ? `?from=${rango.from}&to=${rango.to}` : '';
+  useEffect(() => {
+    let vigente = true;
+    const cargar = () => api.get(`/productos/delivery/resumen${query}`)
+      .then((data) => { if (vigente) setCompras(Number(data?.total || 0)); })
+      .catch(() => { if (vigente) setCompras(null); });
+    setCompras(null);
+    cargar();
+    const alActivar = (event) => { if (event?.detail?.view === 'ganancias') cargar(); };
+    window.addEventListener('app-view-activated', alActivar);
+    window.addEventListener('productos-updated', cargar);
+    return () => {
+      vigente = false;
+      window.removeEventListener('app-view-activated', alActivar);
+      window.removeEventListener('productos-updated', cargar);
+    };
+  }, [query]);
+  const suma = (key) => ventas.reduce((total, v) => total + Number(v[key] || 0), 0);
+  const cobrado = suma('entregaCobrada');
+  const gastado = suma('entregaCosto');
+  const sinCosto = ventas.filter((v) => Number(v.entregaCobrada) > 0 && !v.entregaMedio).length;
+  return <section aria-label="Delivery" className="mt-5 border-t pt-4">
+    <h2 className="mb-2 text-base font-semibold">Delivery <span className="text-sm font-normal text-slate-600">· aparte de los ingresos y la ganancia</span></h2>
+    <div className="ux-profit-stats">
+      <Kpi titulo="Entregas cobradas (aparte)" valor={fmtSoles(cobrado)} />
+      <Kpi titulo="Gastado en ventas" valor={fmtSoles(gastado)} />
+      <Kpi titulo="Cobrado menos gastado" valor={fmtSoles(cobrado - gastado)} />
+      <Kpi titulo="Gastado en compras" valor={compras == null ? '—' : fmtSoles(compras)} />
+      <Kpi titulo="Gasto total en delivery" valor={compras == null ? '—' : fmtSoles(gastado + compras)} />
+    </div>
+    {sinCosto > 0 && <p className="mt-2 text-sm text-amber-800">{sinCosto === 1 ? '1 venta con entrega cobrada no tiene' : `${sinCosto} ventas con entrega cobrada no tienen`} su costo real. Agrégalo con el botón «Delivery».</p>}
+  </section>;
+}
+
+function EntregaVenta({ venta, share }) {
+  const cobrada = Number(venta.entregaCobrada || 0) * share;
+  const costo = Number(venta.entregaCosto || 0) * share;
+  if (!cobrada && !venta.entregaMedio) return null;
+  return <>
+    {cobrada > 0 && <span className="block text-xs text-slate-600">+ Entrega {fmtSoles(cobrada)}</span>}
+    {venta.entregaMedio ? <>
+      <span className="block text-xs text-slate-600">− {MEDIOS_ENTREGA[venta.entregaMedio]} {fmtSoles(costo)}</span>
+      <span className={`block text-xs ${cobrada - costo < 0 ? 'text-red-700' : 'text-emerald-700'}`}>Diferencia {fmtSoles(cobrada - costo)}</span>
+    </> : <span className="block text-xs text-amber-800">Falta el costo real</span>}
+  </>;
+}
+
 function ColVendedor({
   titulo,
   ventas,
@@ -520,6 +572,7 @@ function ColVendedor({
   const sellerSlug = normalizeVendedor(titulo);
   const [editingVenta, setEditingVenta] = useState(null);
   const [deletingVentaId, setDeletingVentaId] = useState(null);
+  const [entregaVenta, setEntregaVenta] = useState(null);
   const [showAccessorySales, setShowAccessorySales] = useState(false);
 
   const handleDeleteVenta = (venta) => { if (venta?.id) setDeletingVentaId(venta.id); };
@@ -557,7 +610,7 @@ function ColVendedor({
               {/* Todos los accesorios van en una sola fila; el detalle queda para editar o eliminar cada venta. */}
               <td className="p-2 font-normal"><button type="button" aria-expanded={showAccessorySales} aria-controls={`accessory-sales-${sellerSlug}`} className="inline-flex min-h-[40px] items-center gap-2 whitespace-nowrap rounded-lg border border-indigo-100 bg-indigo-50 px-3 text-xs font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => setShowAccessorySales((value) => !value)}>{showAccessorySales ? 'Ocultar ventas' : 'Ver ventas'} <span aria-hidden="true">{showAccessorySales ? '⌃' : '⌄'}</span></button></td>
             </tr>}
-            {showAccessorySales && accessoryTotals && <tr className="border-t border-slate-100 bg-slate-50/50"><td colSpan={8} className="p-3"><AccessorySalesPanel id={`accessory-sales-${sellerSlug}`} seller={titulo} period={`${mes ? `Mes ${String(mes).padStart(2, '0')}` : 'Todos los meses'} · ${anio || 'Todos los años'}`} groups={accessoryGroups} onEdit={setEditingVenta} onResolve={handleDeleteVenta} /></td></tr>}
+            {showAccessorySales && accessoryTotals && <tr className="border-t border-slate-100 bg-slate-50/50"><td colSpan={8} className="p-3"><AccessorySalesPanel id={`accessory-sales-${sellerSlug}`} seller={titulo} period={`${mes ? `Mes ${String(mes).padStart(2, '0')}` : 'Todos los meses'} · ${anio || 'Todos los años'}`} groups={accessoryGroups} onEdit={setEditingVenta} onResolve={handleDeleteVenta} onDelivery={setEntregaVenta} /></td></tr>}
             {rows.length === 0 && accessoryGroups.length === 0 ? (
               <tr>
                 <td className="p-3 text-sm text-gray-500" colSpan={8}>
@@ -599,7 +652,10 @@ function ColVendedor({
                     <td className="p-2">
                       {val.fechaCompra ? formatDateLocal(val.fechaCompra) : '--'}
                     </td>
-                    <td className="p-2 ux-money">{fmtSoles(precioMostrar)}</td>
+                    <td className="p-2 ux-money">
+                      {fmtSoles(precioMostrar)}
+                      <EntregaVenta venta={v} share={share} />
+                    </td>
                     <td className="p-2 ux-money">{v.costoPendiente ? 'Costo pendiente' : fmtSoles(gananciaMostrar)}</td>
                     <td className="p-2">{!v.costoPendiente && isFinite(pctMostrar) ? `${pctMostrar.toFixed(2)}%` : '--'}</td>
                     <td className="p-2">
@@ -613,6 +669,13 @@ function ColVendedor({
                         title="Editar venta"
                       >
                         Editar
+                      </button>
+                      <button type="button"
+                        className="px-2 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs"
+                        onClick={() => setEntregaVenta(v)}
+                        title="Registrar cuánto costó el delivery"
+                      >
+                        Delivery
                       </button>
                       <button
                         className="px-2 py-1 rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-60 text-xs"
@@ -700,6 +763,7 @@ function ColVendedor({
 
 
       {deletingVentaId && <VentaResolutionModal ventaId={deletingVentaId} onClose={() => setDeletingVentaId(null)} onSaved={() => { setDeletingVentaId(null); writeCache([]); reloadVentas({ silent: true }); }} />}
+      {entregaVenta && <ModalEntregaVenta venta={entregaVenta} nombre={nombreProducto(entregaVenta.producto)} onClose={() => setEntregaVenta(null)} onSaved={() => setEntregaVenta(null)} />}
       {editingVenta && (
         <ModalVenta
           producto={editingVenta?.producto || null}

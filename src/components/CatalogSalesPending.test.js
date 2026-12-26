@@ -221,3 +221,40 @@ test('registra una venta que nunca pasó a catálogo con pago mixto', async () =
     productoId: 7, precioVenta: 1000, incomeSku: 'MS-77', incomeParts: [{ type: 'direct', amount: 300 }, { type: 'cash', amount: 700 }],
   })));
 });
+
+test('muestra la entrega aparte y no la incluye en el cobro', async () => {
+  api.post.mockReset().mockResolvedValue({});
+  api.get.mockImplementation((path) => path.endsWith('/pending')
+    ? Promise.resolve([{ id: 9, eventType: 'sale.created', sku: 'MS-9', amount: 100, exchangeRate: 3.7, soldAt: '2026-12-26', status: 'pending_confirmation', payload: { deliveryCost: 40 } }])
+    : Promise.resolve({ seller: 'Gonzalo', cards: [{ tipo: 'bcp' }] }));
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+  render(<CatalogSalesPending />);
+  expect(await screen.findByText('+ Entrega S/ 40.00 aparte')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Agregar forma de cobro para MS-9'), { target: { value: 'cash' } });
+  expect(screen.getByLabelText('Efectivo para MS-9')).toHaveValue(100);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmar venta' }));
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/integrations/catalog-sales/9/confirm', expect.objectContaining({ incomeParts: [{ type: 'cash', amount: 100 }] })));
+  expect(confirm.mock.calls.at(-1)[0]).toContain('Entrega cobrada aparte: S/ 40.00');
+});
+
+test('compara el delivery real con lo cobrado y exige el importe del taxi', async () => {
+  api.post.mockReset().mockResolvedValue({});
+  api.get.mockImplementation((path) => path.endsWith('/pending')
+    ? Promise.resolve([{ id: 9, eventType: 'sale.created', sku: 'MS-9', amount: 100, exchangeRate: 3.7, soldAt: '2026-12-26', status: 'pending_confirmation', payload: { deliveryCost: 10 } }])
+    : Promise.resolve({ seller: 'Gonzalo', cards: [{ tipo: 'bcp' }] }));
+  jest.spyOn(window, 'confirm').mockReturnValue(true);
+  const alerta = jest.spyOn(window, 'alert').mockImplementation(() => {});
+  render(<CatalogSalesPending />);
+  const medio = await screen.findByLabelText('Medio de la entrega de MS-9');
+  fireEvent.change(screen.getByLabelText('Agregar forma de cobro para MS-9'), { target: { value: 'cash' } });
+  fireEvent.change(medio, { target: { value: 'metropolitano' } });
+  expect(screen.getByText('Sobran S/ 3.00 frente a lo cobrado')).toBeInTheDocument();
+  fireEvent.change(medio, { target: { value: 'taxi' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmar venta' }));
+  expect(alerta).toHaveBeenCalledWith('Ingresa cuánto costó el taxi del delivery.');
+  expect(api.post).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Costo del taxi de la entrega de MS-9'), { target: { value: '18.5' } });
+  expect(screen.getByText('Faltan S/ 8.50 frente a lo cobrado')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmar venta' }));
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/integrations/catalog-sales/9/confirm', expect.objectContaining({ entrega: { medio: 'taxi', costo: 18.5 } })));
+});

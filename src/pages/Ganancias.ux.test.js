@@ -3,7 +3,7 @@ import Ganancias from './Ganancias';
 import api from '../api';
 import { formatDisplayMoney } from '../components/ui/VisualUI';
 
-jest.mock('../api', () => ({ get: jest.fn() }));
+jest.mock('../api', () => ({ get: jest.fn(), patch: jest.fn() }));
 jest.mock('../components/ModalVenta', () => () => null);
 
 beforeEach(() => { localStorage.clear(); jest.clearAllMocks(); });
@@ -34,7 +34,7 @@ test('conserva filtros independientes por vendedor y evita escrituras al filtrar
   expect(months[0]).toHaveValue('1');
   expect(months[1]).toHaveValue('');
   expect(screen.getByLabelText('Mes (global)')).toHaveValue('');
-  expect(api.get).toHaveBeenCalledTimes(1);
+  expect(api.get.mock.calls.filter(([path]) => path.startsWith('/ventas'))).toHaveLength(1);
   const year = new Date().getFullYear();
   expect(api.get).toHaveBeenCalledWith(`/ventas?from=${year}-01-01&to=${year}-12-31`);
 });
@@ -71,7 +71,7 @@ test('integra accesorios y costo vendido en la tabla, por tipo y por vendedor', 
   expect(within(panel).getByText(/^ACC-1 · /)).toBeVisible();
   expect(within(row).queryByText('AirTag')).not.toBeInTheDocument();
   expect(within(panel).getAllByRole('button', { name: 'Editar' })).toHaveLength(2);
-  expect(api.get).toHaveBeenCalledTimes(1);
+  expect(api.get.mock.calls.filter(([path]) => path.startsWith('/ventas'))).toHaveLength(1);
   fireEvent.click(within(row).getByRole('button', { name: 'Ocultar ventas' }));
   expect(screen.queryByRole('region', { name: 'Ventas de accesorios de Gonzalo' })).not.toBeInTheDocument();
   expect(open).toHaveAttribute('aria-expanded', 'false');
@@ -137,4 +137,34 @@ test('una venta compartida con el reparto editado muestra lo que gana cada uno',
   expect(screen.getByText('S/ 320.00')).toBeVisible();
   expect(screen.getByText('S/ 140.00')).toBeVisible();
   expect(screen.getByText('S/ 460.00')).toBeVisible();
+});
+
+test('muestra la entrega cobrada aparte, sin sumarla a ingresos ni ganancia', async () => {
+  const year = new Date().getFullYear();
+  api.get.mockResolvedValue([{ id: 1, vendedor: 'Gonzalo', precioVenta: 2000, ganancia: 500, entregaCobrada: '40.00', fechaVenta: year + '-01-12', producto: { id: 1, tipo: 'macbook', valor: { costoTotal: 1500 }, detalle: {} } }]);
+  render(<Ganancias setVista={jest.fn()} />);
+  expect(await screen.findByText('+ Entrega S/ 40.00')).toBeInTheDocument();
+  expect(screen.getByText('Entregas cobradas (aparte)').parentElement).toHaveTextContent('S/ 40.00');
+  expect(screen.getAllByText('Ingresos por ventas')[0].parentElement).toHaveTextContent('S/ 2,000.00');
+  expect(screen.getAllByText('Ganancia comercial')[0].parentElement).toHaveTextContent('S/ 500.00');
+});
+
+test('compara lo cobrado con el costo real y suma el delivery de las compras', async () => {
+  const year = new Date().getFullYear();
+  const venta = (id, extra) => ({ id, vendedor: 'Gonzalo', precioVenta: 2000, ganancia: 500, fechaVenta: year + '-01-12', producto: { id, tipo: 'macbook', valor: { costoTotal: 1500 }, detalle: {} }, ...extra });
+  api.get.mockImplementation((path) => Promise.resolve(path.startsWith('/productos/delivery/resumen') ? { total: 30 } : [
+    venta(1, { entregaCobrada: '20.00', entregaMedio: 'taxi', entregaCosto: '25.00' }), venta(2, { entregaCobrada: '10.00' }),
+  ]));
+  api.patch.mockResolvedValue({});
+  render(<Ganancias setVista={jest.fn()} />);
+  expect(await screen.findByText('Diferencia S/ -5.00')).toBeInTheDocument();
+  expect(screen.getByText('Falta el costo real')).toBeInTheDocument();
+  const delivery = screen.getByRole('region', { name: 'Delivery' });
+  await waitFor(() => expect(within(delivery).getByText('Gasto total en delivery').parentElement).toHaveTextContent('S/ 55.00'));
+  expect(within(delivery).getByText('Cobrado menos gastado').parentElement).toHaveTextContent('S/ 5.00');
+
+  fireEvent.click(screen.getAllByRole('button', { name: 'Delivery' })[1]);
+  fireEvent.change(screen.getByLabelText('Medio de la entrega'), { target: { value: 'metropolitano' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar delivery' }));
+  await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/ventas/2/delivery', { medio: 'metropolitano' }));
 });

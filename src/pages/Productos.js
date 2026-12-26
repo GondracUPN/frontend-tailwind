@@ -18,6 +18,8 @@ import { formatAppleWatchName, formatProductModel } from '../utils/productName';
 import { accessoryCategoryForModel } from '../utils/accessoryModels';
 import { costoNetoProducto, reembolsoUsd } from '../utils/costoProducto';
 import CatalogSalesPending from '../components/CatalogSalesPending';
+import EntregaControl from '../components/EntregaControl';
+import { cuerpoEntrega, entregaValida } from '../utils/entrega';
 
 const ModalProducto = lazy(() => import('../components/ModalProducto'));
 const DetallesProductoModal = lazy(() => import('../components/DetallesProductoModal'));
@@ -537,6 +539,7 @@ export default function Productos({ setVista, setAnalisisBack }) {
   const [recojoOpen, setRecojoOpen] = useState(false);
   const [recojoSelected, setRecojoSelected] = useState(new Set());
   const [recojoDate, setRecojoDate] = useState('');
+  const [recojoEntrega, setRecojoEntrega] = useState({});
   const [recojoCostEdit, setRecojoCostEdit] = useState(null);
   const [recojoCostValue, setRecojoCostValue] = useState('');
   const [recojoCostSaving, setRecojoCostSaving] = useState(false);
@@ -798,6 +801,7 @@ export default function Productos({ setVista, setAnalisisBack }) {
     setRecojoOpen(true);
     setRecojoSelected(new Set());
     setRecojoDate('');
+    setRecojoEntrega({});
   };
   const triggerEshopexCarga = () => {
     setEshopexCargaLoading(true);
@@ -1414,6 +1418,7 @@ const confirmAction = async () => {
     const items = recojoPackages.filter((pkg) => recojoSelected.has(pkg.id) && isRecojoReady(pkg.product));
     if (!items.length) { alert('Selecciona al menos un producto.'); return; }
     if (!recojoDate) { alert('Elige una fecha de recojo.'); return; }
+    if (!entregaValida(recojoEntrega)) { alert('Ingresa cuánto costó el taxi del recojo.'); return; }
     try {
       const productosById = new Map();
       items.forEach((pkg) => {
@@ -1436,6 +1441,16 @@ const confirmAction = async () => {
       updated.forEach(({ productoId, tracking }) => {
         applyTrackingUpdate(productoId, tracking);
       });
+      // Un solo viaje: el servidor reparte el costo entre los productos recogidos.
+      let entregaFallida = false;
+      if (recojoEntrega.medio && updated.length) {
+        try {
+          await api.patch('/productos/delivery', { productoIds: updated.map((row) => row.productoId), ...cuerpoEntrega(recojoEntrega) });
+        } catch (error) {
+          console.error(error);
+          entregaFallida = true;
+        }
+      }
 
        const grupos = new Map();
        items.forEach((pkg) => {
@@ -1462,6 +1477,8 @@ const confirmAction = async () => {
        setRecojoOpen(false);
       setRecojoSelected(new Set());
       setRecojoDate('');
+      setRecojoEntrega({});
+      if (entregaFallida) alert('El recojo se guardó, pero no el costo del delivery. Agrégalo en Editar costos.');
       if (updated.length !== productosItems.length) {
         alert('Algunos productos no se pudieron marcar como recogidos.');
       }
@@ -3285,6 +3302,7 @@ const confirmAction = async () => {
                         {reembolsoUsd(p) > 0 && <div className="font-medium text-emerald-700" title={`Precio de compra ${formatDisplayMoney(v.valorProducto, 'USD')} menos el reembolso`}>Reembolso −{formatDisplayMoney(reembolsoUsd(p), 'USD')}</div>}
                         <div title="Precio del producto en soles">{v.valorSoles == null ? '—' : formatDisplayMoney(costoNetoProducto(p).soles)}</div>
                         <div title="Costo de envío">Envío {v.costoEnvio == null ? '—' : formatDisplayMoney(v.costoEnvio)}</div>
+                        {p.entregaCosto != null && <div title="Lo que costó traer la compra. No entra en el costo total.">Delivery {formatDisplayMoney(p.entregaCosto)}</div>}
                       </div>
                     </td>
                     <td className="p-2">
@@ -3587,6 +3605,10 @@ const confirmAction = async () => {
                     value={recojoDate}
                     onChange={(e) => setRecojoDate(e.target.value)}
                   />
+                </div>
+                <div className="w-full sm:w-auto">
+                  <p className="block text-sm font-medium mb-1" title="Costo del viaje completo; se reparte entre los productos seleccionados">Delivery del viaje completo</p>
+                  <EntregaControl etiqueta="el recojo" value={recojoEntrega} onChange={setRecojoEntrega} disabled={ocupado('recojo')} />
                 </div>
               </div>
 
