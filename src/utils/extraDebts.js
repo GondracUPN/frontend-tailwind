@@ -31,7 +31,10 @@ export function buildExtraDebts(rows = [], advances = [], owner = '') {
   for (const [key, group] of groups) {
     const total = group.reduce((sum, row) => sum + cents(row.monto), 0);
     const received = group.reduce((sum, row) => sum + cents(row.saleReceivedAmount), 0);
-    if (total <= received) continue;
+    const paid = received >= total;
+    const collectible = group.filter((row) => ['card', 'debt', 'cash'].includes(row.salePaymentType));
+    if (total <= 0 || (paid && !collectible.length)) continue;
+    const outstanding = group.filter((row) => cents(row.monto) > cents(row.saleReceivedAmount));
     const history = group.flatMap((row) => {
       const payments = Array.isArray(row.salePaymentHistory) ? row.salePaymentHistory : [];
       if (payments.length) return payments.filter((payment) => !payment.cancelledAt).map((payment) => ({ date: dateText(payment.paidAt), amount: Number(payment.amount), type: row.salePaymentType }));
@@ -40,10 +43,10 @@ export function buildExtraDebts(rows = [], advances = [], owner = '') {
     debts.push({
       id: key, title: conCliente('Deuda', group.find((row) => row.saleClienteNombre)?.saleClienteNombre, group[0].saleSku || `Venta #${group[0].saleId}`),
       clienteNombre: group.find((row) => row.saleClienteNombre)?.saleClienteNombre || null,
-      total: total / 100, received: received / 100, pending: (total - received) / 100,
+      total: total / 100, received: received / 100, pending: Math.max(0, total - received) / 100,
       startedAt: group.map((row) => dateText(row.fecha)).sort()[0], history,
-      kinds: [...new Set(group.filter((row) => cents(row.monto) > cents(row.saleReceivedAmount)).map((row) => row.salePaymentType))],
-      collectionRows: group.filter((row) => ['card', 'debt', 'cash'].includes(row.salePaymentType) && cents(row.monto) > cents(row.saleReceivedAmount)),
+      kinds: [...new Set((paid ? collectible : outstanding).map((row) => row.salePaymentType))],
+      collectionRows: paid ? [] : collectible.filter((row) => outstanding.includes(row)),
     });
   }
   for (const advance of advances) {

@@ -9,7 +9,9 @@ test('agrupa venta mixta, descuenta cobros y conserva fechas', () => {
   const [debt] = buildExtraDebts(rows, [], 'gonzalo');
   expect(debt).toMatchObject({ title: 'MS-9', total: 1300, received: 500, pending: 800, startedAt: '2026-09-01' });
   expect(debt.history).toEqual(expect.arrayContaining([{ date: '2026-09-04', amount: 200, type: 'card' }]));
-  expect(buildExtraDebts(rows.map((row) => ({ ...row, saleReceivedAmount: row.monto })), [], 'gonzalo')).toEqual([]);
+  expect(buildExtraDebts(rows.map((row) => ({ ...row, saleReceivedAmount: row.monto })), [], 'gonzalo'))
+    .toMatchObject([{ pending: 0, kinds: ['card', 'debt'], collectionRows: [] }]);
+  expect(buildExtraDebts([rows[0]])).toEqual([]);
 });
 
 test('muestra un adelanto activo y lo quita cuando se completa', () => {

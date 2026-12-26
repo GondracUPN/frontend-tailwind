@@ -54,9 +54,11 @@ export default function DExtraPanel({ debts, ownerUserId, onClose, onCollected, 
   const [rowId, setRowId] = useState(null);
   const [paymentId, setPaymentId] = useState(null);
   const [creatingDebt, setCreatingDebt] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const visibleDebts = debts.filter((debt) => showHistory ? debt.pending <= 0 : debt.pending > 0);
   const paymentDebt = debts.find((debt) => debt.id === paymentId);
   const modalAbove = creatingDebt || Boolean(paymentDebt);
-  const totals = debts.reduce((sum, debt) => {
+  const totals = visibleDebts.reduce((sum, debt) => {
     const currency = debt.moneda === 'USD' ? 'USD' : 'PEN';
     sum[currency] += Number(debt.pending || 0);
     return sum;
@@ -72,18 +74,25 @@ export default function DExtraPanel({ debts, ownerUserId, onClose, onCollected, 
       <div className="flex items-start justify-between gap-4">
         <div><h2 className="text-xl font-semibold">D.Extra</h2><p className="text-sm text-slate-600">Cobros, adelantos, préstamos y deudas</p></div>
         <div className="flex flex-wrap justify-end gap-2">
-          <button type="button" onClick={() => setCreatingDebt(true)} className="rounded border border-emerald-300 px-3 py-1 text-emerald-800">Añadir deuda</button>
+          <button type="button" onClick={() => { setShowHistory(false); setCreatingDebt(true); }} className="rounded border border-emerald-300 px-3 py-1 text-emerald-800">Añadir deuda</button>
           <button type="button" onClick={onClose} className="rounded border px-3 py-1">Cerrar</button>
         </div>
       </div>
-      <div className="mt-4 rounded-xl bg-amber-50 p-4 text-amber-950"><span className="text-sm">Total pendiente</span><strong className="block text-2xl tabular-nums">{money(totals.PEN)}{totals.USD > 0 && ` · ${money(totals.USD, 'USD')}`}</strong></div>
+      <div role="group" aria-label="Estado de las deudas" className="mt-4 flex gap-1 rounded-xl bg-slate-100 p-1">
+        {[false, true].map((history) => <button key={String(history)} type="button" aria-pressed={showHistory === history}
+          onClick={() => { setShowHistory(history); setOpenId(null); }}
+          className={`flex-1 rounded-lg py-2 text-sm font-semibold ${showHistory === history ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`}>
+          {history ? 'Historial' : 'Pendientes'}
+        </button>)}
+      </div>
+      {!showHistory && <div className="mt-4 rounded-xl bg-amber-50 p-4 text-amber-950"><span className="text-sm">Total pendiente</span><strong className="block text-2xl tabular-nums">{money(totals.PEN)}{totals.USD > 0 && ` · ${money(totals.USD, 'USD')}`}</strong></div>}
       <div className="mt-4 space-y-3">
-        {debts.length === 0 && <p className="rounded border p-4 text-sm text-slate-600">No hay saldos pendientes.</p>}
-        {debts.map((debt) => {
+        {visibleDebts.length === 0 && <p className="rounded border p-4 text-sm text-slate-600">{showHistory ? 'No hay deudas pagadas.' : 'No hay saldos pendientes.'}</p>}
+        {visibleDebts.map((debt) => {
           const open = openId === debt.id;
           const row = debt.collectionRows.find((item) => item.id === rowId);
           const trackedDebt = debt.loanId || debt.manualDebtId;
-          const paidDate = trackedDebt && debt.pending === 0 ? debt.history[debt.history.length - 1]?.date : null;
+          const paidDate = showHistory ? debt.history[debt.history.length - 1]?.date : null;
           return <article key={debt.id} className="rounded-xl border border-slate-200 p-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
@@ -101,7 +110,7 @@ export default function DExtraPanel({ debts, ownerUserId, onClose, onCollected, 
                 <div className="text-right text-sm font-semibold tabular-nums">
                   {debt.loanId && <div className="text-red-700">− {money(debt.total, debt.moneda)}</div>}
                   {debt.manualDebtId && <div className="text-slate-600">Pagado {money(debt.received, debt.moneda)}</div>}
-                  {trackedDebt && debt.pending === 0
+                  {showHistory
                     ? <div className="text-emerald-700">✓ Deuda pagada</div>
                     : <div className="text-amber-800">Falta {money(debt.pending, debt.moneda)}</div>}
                   {!open && paidDate && <div className="text-xs font-normal text-slate-500">{paidDate}</div>}

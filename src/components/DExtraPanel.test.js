@@ -141,6 +141,9 @@ test('conserva el préstamo pagado con su importe original y las fechas de devol
     ...loanDebt.history, { id: 42, date: '2026-12-05', amount: 150, type: 'loan', bank: 'efectivo' },
   ] };
   render(<DExtraPanel debts={[paid]} />);
+  expect(screen.getByText('No hay saldos pendientes.')).toBeInTheDocument();
+  expect(screen.queryByText('✓ Deuda pagada')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Historial' }));
   expect(screen.getByText('− S/ 200.00')).toBeInTheDocument();
   expect(screen.getByText('✓ Deuda pagada')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Registrar devolución/ })).not.toBeInTheDocument();
@@ -186,6 +189,24 @@ describe('corrección de deudas manuales', () => {
 
   beforeEach(() => { api.del.mockReset(); api.del.mockResolvedValue({ id: 90 }); });
   afterEach(() => jest.restoreAllMocks());
+
+  test('al saldar una deuda pasa al historial y al anular el último pago vuelve a pendientes', () => {
+    const panel = (paid) => <DExtraPanel debts={buildExtraDebts([
+      paid ? { ...row, deudaManual: { ...row.deudaManual, pagos: [
+        ...row.deudaManual.pagos, { centavos: 2000, fecha: '2026-12-06' },
+      ] } } : row,
+    ])} />;
+    const { rerender } = render(panel(false));
+    expect(screen.getByText('Falta S/ 20.00')).toBeInTheDocument();
+    rerender(panel(true));
+    expect(screen.getByText('No hay saldos pendientes.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Historial' }));
+    expect(screen.getByText('✓ Deuda pagada')).toBeInTheDocument();
+    rerender(panel(false));
+    expect(screen.getByText('No hay deudas pagadas.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Pendientes' }));
+    expect(screen.getByText('Falta S/ 20.00')).toBeInTheDocument();
+  });
 
   test('anula un pago con confirmación usando su posición original', async () => {
     const onManualDebtSaved = jest.fn();
