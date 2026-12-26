@@ -29,3 +29,14 @@ test('permite elegir Amz y no genera un enlace de rastreo', async () => {
   expect(carrierSelect).toHaveValue('Amz');
   expect(screen.queryByRole('link', { name: 'Ver Tracking (Transportista)' })).not.toBeInTheDocument();
 });
+
+test('guardar el tracking bloquea los demás botones y no crea dos registros', async () => {
+  api.post.mockReturnValue(new Promise(() => {}));
+  render(<ModalTracking producto={{ id: 7 }} onClose={jest.fn()} onSaved={jest.fn()} />);
+  const guardar = await screen.findByRole('button', { name: 'Comprado (En Camino)' });
+  fireEvent.click(guardar);
+  fireEvent.click(guardar);
+  expect(api.post).toHaveBeenCalledTimes(1);
+  expect(guardar).toHaveAttribute('aria-busy', 'true');
+  expect(screen.getByRole('button', { name: 'Cancelar tracking' })).toBeDisabled();
+});

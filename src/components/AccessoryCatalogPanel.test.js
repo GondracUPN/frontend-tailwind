@@ -122,6 +122,26 @@ test('Todos en enviados permite retirarlos juntos y al desmarcar limpia la selec
   await waitFor(() => expect(api.post).toHaveBeenCalledWith('/accesorios/catalogo/seleccion', { keys: ['a', 'b'], seleccionado: false }));
 });
 
+test('reenvía solo los enviados marcados, incluidos agotados, y avisa si alguno falla', async () => {
+  const sent = [
+    { ...row, key: 'a', nombre: 'Cable A', codigos: [1], seleccionado: true, enviado: true },
+    { ...row, key: 'b', nombre: 'Cable B', codigos: [2], disponible: 0, seleccionado: true, enviado: true },
+  ];
+  api.get.mockResolvedValue([row, { ...sent[0], cambios: ['nombre', 'precio'] }, sent[1]]);
+  api.post.mockResolvedValueOnce([row, ...sent]).mockResolvedValueOnce([row, { ...sent[0], error: 'Catálogo HTTP 503.' }, sent[1]]);
+  render(<AccessoryCatalogPanel />);
+  fireEvent.click(await screen.findByLabelText('Seleccionar Cable USB-C · ACC-10 · ACC-11'));
+  expect(screen.getByRole('button', { name: 'Reenviar seleccionados (0)' })).toBeDisabled();
+  expect(screen.getByText('Cambió: nombre, precio. Reenvía para aplicarlo.')).toBeVisible();
+  fireEvent.click(screen.getByLabelText('Seleccionar todos: Enviados al catálogo'));
+  fireEvent.click(screen.getByRole('button', { name: 'Reenviar seleccionados (2)' }));
+  expect(await screen.findByText('Catálogo al día con lo que cambió en los accesorios seleccionados.')).toBeVisible();
+  expect(api.post).toHaveBeenCalledWith('/accesorios/catalogo/reenviar', { keys: ['a', 'b'] });
+  fireEvent.click(screen.getByLabelText('Seleccionar Cable A · ACC-1'));
+  fireEvent.click(screen.getByRole('button', { name: 'Reenviar seleccionados (1)' }));
+  expect(await screen.findByText('Hay reenvíos pendientes; revisa el detalle y reintenta.')).toBeVisible();
+});
+
 test('completa accesorios antiguos usando la ficha de inventario existente', async () => {
   api.get.mockResolvedValue([{ ...row, referenciaId: null }]); const edit = jest.fn();
   render(<AccessoryCatalogPanel onEdit={edit} />);

@@ -141,7 +141,7 @@ export default function ModalTarjetas({ onClose, onSaved, userId, orderedCards, 
 
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" className="px-4 py-2 rounded bg-gray-200 text-gray-800 hover:bg-gray-300" onClick={onClose}>Cancelar</button>
-              <button type="submit" disabled={saving || duplicatedType} className="px-5 py-2 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60">{saving ? 'Guardando…' : 'Guardar'}</button>
+              <button type="submit" aria-busy={saving} disabled={saving || duplicatedType} className="px-5 py-2 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60">{saving ? 'Guardando…' : 'Guardar'}</button>
             </div>
           </form>
         ) : (
@@ -160,7 +160,7 @@ export default function ModalTarjetas({ onClose, onSaved, userId, orderedCards, 
 
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" className="px-4 py-2 rounded bg-gray-200 text-gray-800 hover:bg-gray-300" onClick={onClose}>Cancelar</button>
-              <button type="submit" disabled={saving || !cards.length} className="px-5 py-2 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60">{saving ? 'Guardando…' : 'Guardar'}</button>
+              <button type="submit" aria-busy={saving} disabled={saving || !cards.length} className="px-5 py-2 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60">{saving ? 'Guardando…' : 'Guardar'}</button>
             </div>
           </form>
         )}

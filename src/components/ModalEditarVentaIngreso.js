@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api';
+import { enqueueOperation, isLocked } from '../services/backgroundOps';
 
 const LABELS = { direct: 'Directo', card: 'Tarjeta de crédito', debt: 'x500', cash: 'Efectivo' };
 const BANKS = { bcp: 'BCP', interbank: 'Interbank', bbva: 'BBVA', io: 'IO', bcp_visa: 'BCP Visa', bcp_amex: 'BCP Amex', visa_qore: 'Visa Qore', saga: 'Saga' };
@@ -12,11 +13,14 @@ export default function ModalEditarVentaIngreso({ saleId, onClose, onSaved }) {
   const [bank, setBank] = useState('');
   const [parts, setParts] = useState({});
   const [adding, setAdding] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     let alive = true;
+    if (isLocked(`venta:${saleId}`)) {
+      setError('Los cambios anteriores de esta venta todavía se están guardando. Vuelve a abrirla en unos segundos.');
+      return undefined;
+    }
     api.get(`/ventas/${saleId}/cobros`).then((data) => {
       if (!alive) return;
       setDetails(data);
@@ -48,7 +52,7 @@ export default function ModalEditarVentaIngreso({ saleId, onClose, onSaved }) {
     const remainder = partner ? Math.max(0, maximum - cents(value)) : 0;
     return { ...current, [type]: value, ...(partner ? { [partner]: remainder > 0 ? String(remainder / 100) : '' } : {}) };
   });
-  const save = async (event) => {
+  const save = (event) => {
     event.preventDefault();
     const price = Number(amount);
     if (!Number.isFinite(price) || cents(price) <= 0 || cents(price) / 100 !== price || !soldAt) {
@@ -60,15 +64,18 @@ export default function ModalEditarVentaIngreso({ saleId, onClose, onSaved }) {
     if (selected.some((type) => type !== 'cash') && !bank) {
       setError('Selecciona la cuenta que recibió los pagos.'); return;
     }
-    setBusy(true); setError('');
-    try {
-      await api.patch(`/ventas/${saleId}`, {
-        precioVenta: price, fechaVenta: soldAt, incomeBank: bank,
-        incomeParts: selected.map((type) => ({ type, amount: Number(parts[type]) })),
-      });
-      onSaved();
-    } catch (err) { setError(err.message || 'No se pudo editar la venta.'); }
-    finally { setBusy(false); }
+    const payload = {
+      precioVenta: price, fechaVenta: soldAt, incomeBank: bank,
+      incomeParts: selected.map((type) => ({ type, amount: Number(parts[type]) })),
+    };
+    // Se guarda en segundo plano; si falla, la bandeja muestra el error y permite reintentar.
+    enqueueOperation({
+      label: `Editar venta ${details?.sku || `#${saleId}`}`,
+      lockKey: `venta:${saleId}`,
+      run: () => api.patch(`/ventas/${saleId}`, payload),
+      onSuccess: () => onSaved(saleId),
+    });
+    onClose();
   };
 
   return <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" role="presentation">
@@ -102,7 +109,7 @@ export default function ModalEditarVentaIngreso({ saleId, onClose, onSaved }) {
         <p className="text-xs text-slate-500">Al guardar se actualizan la venta y todos sus ingresos vinculados.</p>
       </div>}
       {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
-      <div className="mt-4 flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Cancelar</button><button type="submit" disabled={!details || busy} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{busy ? 'Guardando...' : 'Guardar cambios'}</button></div>
+      <div className="mt-4 flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Cancelar</button><button type="submit" disabled={!details} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">Guardar cambios</button></div>
     </form>
   </div>;
 }

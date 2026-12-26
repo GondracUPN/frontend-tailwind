@@ -143,7 +143,7 @@ function ReembolsoRecibido({ reclamo, producto, cuentas, onDone, onCancel }) {
           <button type="button" className={btnCls} onClick={onCancel}>
             Cancelar
           </button>
-          <button disabled={saving} className={btnPrimaryCls}>
+          <button aria-busy={saving} disabled={saving} className={btnPrimaryCls}>
             {saving ? 'Guardando…' : 'Confirmar reembolso recibido'}
           </button>
         </div>
@@ -264,7 +264,7 @@ export default function ReembolsosProducto({ producto, onChanged, clientePedido 
     <div className="space-y-3">
       {producto.cierreMotivo && !producto.archivadoAt && reabiertoId !== producto.id && items.length > 0 && items.every(cerrado) && <div className="rounded-lg border border-slate-200 p-3 text-sm">
         <p>Si el producto ya está disponible físicamente, puedes volver a habilitar su venta conservando el historial del reembolso.</p>
-        <button type="button" className={btnCls} disabled={saving} onClick={habilitarVenta}>Habilitar producto para vender</button>
+        <button type="button" className={btnCls} disabled={saving} aria-busy={saving} onClick={habilitarVenta}>Habilitar producto para vender</button>
       </div>}
       {items.filter(r => r.estado !== 'anulado').map((r) => (
         <div
@@ -292,18 +292,18 @@ export default function ReembolsosProducto({ producto, onChanged, clientePedido 
             {editarFecha?.id === r.id ? <div>
               <Campo label={esParcial(r) ? 'Nueva fecha de emisión' : 'Nueva fecha del reclamo'}><input required type="date" className={inputCls} value={editarFecha.fecha} onChange={(e) => setEditarFecha({ id: r.id, fecha: e.target.value })} /></Campo>
               <button type="button" className={btnCls} disabled={saving} onClick={() => setEditarFecha(null)}>Cancelar cambio de fecha</button>{' '}
-              <button type="button" className={btnCls} disabled={saving || !editarFecha.fecha} onClick={guardarFecha}>Guardar fecha del reclamo</button>
+              <button type="button" className={btnCls} disabled={saving || !editarFecha.fecha} aria-busy={saving} onClick={guardarFecha}>Guardar fecha del reclamo</button>
             </div> : <button type="button" className={btnCls} onClick={() => setEditarFecha({ id: r.id, fecha: r.fechaIncidencia })}>Cambiar fecha del reclamo</button>}
             {anular === r.id ? <>
               <p>{esParcial(r) ? 'Se retirará el saldo a favor generado por esta devolución. La venta no cambia. El historial se conserva.' : 'Se retirará el saldo a favor generado por este reclamo y se restaurará el pedido. El historial se conserva.'}</p>
               <button type="button" className={btnCls} disabled={saving} onClick={() => setAnular(null)}>Volver</button>{' '}
-              <button type="button" className={btnCls} disabled={saving} onClick={() => confirmarAnulacion(r.id)}>Confirmar anulación</button>
+              <button type="button" className={btnCls} disabled={saving} aria-busy={saving} onClick={() => confirmarAnulacion(r.id)}>Confirmar anulación</button>
             </> : <button type="button" className={btnCls} onClick={() => setAnular(r.id)}>Anular reclamo</button>}
           </div>}
           {r.estado === 'recibido' && (anular === r.id ? <div className="space-y-2 rounded-lg bg-amber-50 p-3">
             <p>Se quitará el reembolso recibido de su cuenta o tarjeta, se anulará el reclamo y se restaurarán las ventas que pasaron a saldo a favor por este reclamo. El historial se conserva.</p>
             <button type="button" className={btnCls} disabled={saving} onClick={() => setAnular(null)}>Volver</button>{' '}
-            <button type="button" className={btnCls} disabled={saving} onClick={() => confirmarAnulacion(r.id)}>Confirmar quitar reembolso</button>
+            <button type="button" className={btnCls} disabled={saving} aria-busy={saving} onClick={() => confirmarAnulacion(r.id)}>Confirmar quitar reembolso</button>
           </div> : <button type="button" className={btnCls} onClick={() => setAnular(r.id)}>Quitar reembolso</button>)}
           <p>
             {esParcial(r) ? 'Monto devuelto' : 'Reclamado'}: {r.moneda} {Number(r.montoReclamado).toFixed(2)}
@@ -394,7 +394,7 @@ export default function ReembolsosProducto({ producto, onChanged, clientePedido 
             >
               Cancelar
             </button>
-            <button disabled={saving} className={btnPrimaryCls}>
+            <button aria-busy={saving} disabled={saving} className={btnPrimaryCls}>
               {saving ? 'Guardando…' : 'Registrar reclamo'}
             </button>
           </div>
@@ -433,7 +433,7 @@ export default function ReembolsosProducto({ producto, onChanged, clientePedido 
           </p>
           <div className="flex justify-end gap-2">
             <button type="button" className={btnCls} onClick={() => setDanado(null)}>Cancelar</button>
-            <button disabled={saving} className={btnPrimaryCls}>
+            <button aria-busy={saving} disabled={saving} className={btnPrimaryCls}>
               {saving ? 'Guardando…' : 'Registrar reclamo'}
             </button>
           </div>

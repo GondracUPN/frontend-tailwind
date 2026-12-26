@@ -215,7 +215,7 @@ export default function VentaRapidaModal({ onClose, onSaved, ventaRelacionadaId 
             <ErrorBox error={error} />
             <div className="flex justify-end gap-2">
               <button type="button" className={btnCls} onClick={onClose}>Cancelar</button>
-              <button type="submit" className={btnPrimaryCls} disabled={saving || filas.some((row) => row.productoId && (!row.quote?.cotizacionToken || row.quoteLoading || row.quoteError))}>{saving ? 'Registrando…' : 'Registrar venta'}</button>
+              <button type="submit" className={btnPrimaryCls} aria-busy={saving} disabled={saving || filas.some((row) => row.productoId && (!row.quote?.cotizacionToken || row.quoteLoading || row.quoteError))}>{saving ? 'Registrando…' : 'Registrar venta'}</button>
             </div>
           </form>
         )}

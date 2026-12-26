@@ -1,4 +1,5 @@
 // src/components/ModalTracking.js
+import useAccionEnCurso from '../hooks/useAccionEnCurso';
 import React, { useState, useEffect } from 'react';
 import api from '../api';
 
@@ -6,6 +7,13 @@ const TRANSPORTISTAS = ['USPS', 'UPS', 'FedEx', 'Amz'];
 
 export default function ModalTracking({ producto, onClose, onSaved }) {
   const [loading, setLoading] = useState(true);
+  const { ejecutar, ocupado } = useAccionEnCurso();
+  // Una sola escritura a la vez en este tracking; gira solo el botón pulsado.
+  const boton = (accion, fn) => ({
+    onClick: () => ejecutar(['tracking', accion], fn),
+    disabled: ocupado('tracking'),
+    'aria-busy': ocupado(accion),
+  });
   const [trackRec, setTrackRec] = useState(null);
 
   // Campos
@@ -185,7 +193,7 @@ export default function ModalTracking({ producto, onClose, onSaved }) {
     <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
       <button
         className="px-3 py-2 rounded border border-red-200 text-red-700 hover:bg-red-50"
-        onClick={actionResetTracking}
+        {...boton('reiniciar', actionResetTracking)}
       >
         Cancelar tracking
       </button>
@@ -311,13 +319,13 @@ export default function ModalTracking({ producto, onClose, onSaved }) {
               </button>
               <div className="flex gap-2">
                 <button
-                  onClick={actionResetTracking}
+                  {...boton('reiniciar', actionResetTracking)}
                   className="px-4 py-2 rounded border border-red-200 text-red-700 hover:bg-red-50"
                 >
                   Reiniciar a Sin Tracking
                 </button>
                 <button
-                  onClick={actionGuardarEdicion}
+                  {...boton('edicion', actionGuardarEdicion)}
                   className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700"
                 >
                   Guardar cambios
@@ -383,7 +391,7 @@ export default function ModalTracking({ producto, onClose, onSaved }) {
 
             {renderAccionesLinea(
               <button
-                onClick={actionGuardarUsa}
+                {...boton('usa', actionGuardarUsa)}
                 className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700"
               >
                 Comprado (En Camino)
@@ -426,7 +434,7 @@ export default function ModalTracking({ producto, onClose, onSaved }) {
 
             {renderAccionesLinea(
               <button
-                onClick={actionGuardarEshop}
+                {...boton('eshopex', actionGuardarEshop)}
                 className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700"
               >
                 Guardar En Eshopex
@@ -471,7 +479,7 @@ export default function ModalTracking({ producto, onClose, onSaved }) {
 
             {renderAccionesLinea(
               <button
-                onClick={actionGuardarEshop}
+                {...boton('eshopex', actionGuardarEshop)}
                 className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700"
               >
                 Guardar En Eshopex
@@ -520,7 +528,7 @@ export default function ModalTracking({ producto, onClose, onSaved }) {
 
             {renderAccionesLinea(
               <button
-                onClick={actionMarcarRecogido}
+                {...boton('recogido', actionMarcarRecogido)}
                 className="bg-purple-600 text-white px-4 py-2 rounded hover:bg-purple-700"
               >
                 Marcar Recogido

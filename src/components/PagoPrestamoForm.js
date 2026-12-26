@@ -62,7 +62,7 @@ export default function PagoPrestamoForm({ loans, userId, onCancel, onSaved }) {
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <div className="flex justify-end gap-2 pt-2">
         <button type="button" className="rounded bg-gray-200 px-4 py-2 text-gray-800 hover:bg-gray-300" onClick={onCancel}>Cancelar</button>
-        <button type="submit" disabled={saving} className="rounded bg-emerald-600 px-5 py-2 text-white hover:bg-emerald-700 disabled:opacity-60">{saving ? 'Guardando...' : `Pagar ${money(loan.currency, next.amount)}`}</button>
+        <button type="submit" aria-busy={saving} disabled={saving} className="rounded bg-emerald-600 px-5 py-2 text-white hover:bg-emerald-700 disabled:opacity-60">{saving ? 'Guardando...' : `Pagar ${money(loan.currency, next.amount)}`}</button>
       </div>
     </form>
   );

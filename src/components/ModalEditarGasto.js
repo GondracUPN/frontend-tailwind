@@ -336,7 +336,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
 
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" className="px-4 py-2 rounded bg-gray-200 text-gray-800 hover:bg-gray-300" onClick={onClose}>Cancelar</button>
-            <button type="submit" disabled={saving} className="px-5 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60">
+            <button type="submit" aria-busy={saving} disabled={saving} className="px-5 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60">
               {saving ? 'Actualizando…' : 'Actualizar'}
             </button>
           </div>

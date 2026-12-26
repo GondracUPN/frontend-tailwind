@@ -390,7 +390,7 @@ function Conciliacion({ abrirVenta, onChanged }) {
           <>
             <Tabla filas={items} vacio="No hay ventas pendientes de conciliación." columnas={[
               ['sel', '', false, (v) => <input type="checkbox" aria-label={`Seleccionar venta ${v.id}`} disabled={!(v.registrado > 0)} checked={sel.includes(v.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setSel((s) => (e.target.checked ? [...s, v.id] : s.filter((x) => x !== v.id)))} />],
-              ['modelo', 'Venta', false, (v) => <span className="font-medium">{CATEGORIA_LABEL[v.tipo] || v.tipo} {v.modelo || ''} {v.codigoInventario ? `· MS-${v.codigoInventario}` : ''}</span>],
+              ['modelo', 'Venta', false, (v) => <span className="font-medium">{v.modelo || CATEGORIA_LABEL[v.tipo] || v.tipo} {v.codigoInventario ? `· MS-${v.codigoInventario}` : ''}</span>],
               ['fechaComercial', 'Fecha', false, (v) => fecha(v.fechaComercial)], ['precio', 'Precio', true],
               ['registrado', 'Registrado en Gastos', true, (v) => <span className="text-slate-500">{money(v.registrado)}</span>],
               ['sugerencias', 'Ingresos sueltos coincidentes', false, (v) => (v.sugerencias?.length ? (

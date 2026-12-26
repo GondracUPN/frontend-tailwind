@@ -65,7 +65,7 @@ export default function ModalDeudaManual({ debt, ownerUserId, onClose, onSaved }
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <div className="flex justify-end gap-2">
         <button disabled={saving} type="button" onClick={onClose} className="rounded border px-4 py-2">Cancelar</button>
-        <button disabled={saving} type="submit" className="rounded bg-emerald-700 px-4 py-2 font-semibold text-white disabled:opacity-60">
+        <button aria-busy={saving} disabled={saving} type="submit" className="rounded bg-emerald-700 px-4 py-2 font-semibold text-white disabled:opacity-60">
           {saving ? 'Guardando…' : debt ? 'Registrar pago' : 'Guardar deuda'}
         </button>
       </div>

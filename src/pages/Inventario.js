@@ -1,4 +1,6 @@
 import { accessoryUnitCost, accessoryPurchaseSummary, isSimpleAccessory, accessoryPurchaseTotal, updateAccessoryPurchase } from '../utils/accessoryCost';
+import { recargarAlEstarVisible } from '../utils/vistaActiva';
+import useAccionEnCurso from '../hooks/useAccionEnCurso';
 import AccessoryInformativeRate from '../components/AccessoryInformativeRate';
 import AccessoryCompatibility from '../components/AccessoryCompatibility';
 import { groupCompatibleModels, summarizeCompatibleModels } from '../utils/compatibleModels';
@@ -40,7 +42,7 @@ import AccesoriosStockInventario from '../components/AccesoriosStockInventario';
 import HistorialVentasAccesorio from '../components/HistorialVentasAccesorio';
 import FusionAccesorios from '../components/FusionAccesorios';
 import { accessoryCodeQuery, accessoryInventoryDates, accessoryPackaging, compareAccessoryDates, matchesAccessoryQuery } from '../utils/accessoryInventory';
-import { formatAppleWatchName } from '../utils/productName';
+import { formatAppleWatchName, formatProductModel } from '../utils/productName';
 import { showsRam } from '../utils/commercialSpecs';
 import { sesionFinanciera } from '../services/finanzas';
 
@@ -160,30 +162,10 @@ const buildNombre = (producto) => {
     return [detalle.modelo, detalle.descripcionOtro].map(text).filter(Boolean).join(' - ') || 'Accesorio';
   }
   if (tipo === 'otro') return text(detalle.descripcionOtro) || 'Otro producto';
-  if (tipo === 'iphone') {
-    return ['iPhone', detalle.numero, detalle.modelo].map(text).filter(Boolean).join(' ');
-  }
   if (tipo === 'watch') {
     return formatAppleWatchName(detalle);
   }
-  if (tipo === 'macbook') {
-    return ['MacBook', detalle.gama, detalle.procesador, detalle.tamano]
-      .map(text).filter(Boolean).join(' ');
-  }
-  if (tipo === 'macmini') {
-    return ['Mac mini', detalle.procesador].map(text).filter(Boolean).join(' ');
-  }
-  if (tipo === 'imac') {
-    return ['iMac', detalle.procesador, detalle.tamano].map(text).filter(Boolean).join(' ');
-  }
-  if (tipo === 'airpods') {
-    return text(detalle.modelo) || 'AirPods';
-  }
-  if (tipo === 'ipad') {
-    return ['iPad', detalle.gama, detalle.generacion, detalle.procesador, detalle.tamano]
-      .map(text).filter(Boolean).join(' ');
-  }
-  return [producto?.tipo, detalle.modelo].map(text).filter(Boolean).join(' ') || 'Producto';
+  return formatProductModel(producto?.tipo, detalle);
 };
 
 const buildSpecs = (producto) => {
@@ -452,7 +434,7 @@ export default function Inventario({ setVista }) {
   const editorFormElement = useRef(null);
   const [photoData, setPhotoData] = useState('');
   const [saving, setSaving] = useState(false);
-  const [busyId, setBusyId] = useState(null);
+  const { ejecutar, ocupado } = useAccionEnCurso();
   const [notice, setNotice] = useState('');
   const [viewingPhoto, setViewingPhoto] = useState(null);
   const [viewerZoom, setViewerZoom] = useState(1);
@@ -519,14 +501,11 @@ export default function Inventario({ setVista }) {
   }, [load]);
 
   useEffect(() => {
-    const handleViewActivated = (event) => {
-      if (event?.detail?.view === 'inventario') load({ silent: true });
-    };
-    const handleSaleUpdated = () => load({ silent: true, force: true });
-    window.addEventListener('app-view-activated', handleViewActivated);
+    const handleSaleUpdated = recargarAlEstarVisible('inventario',
+      ({ cambio }) => load({ silent: true, force: cambio }), { alAbrir: true });
     window.addEventListener('ventas-updated', handleSaleUpdated);
     return () => {
-      window.removeEventListener('app-view-activated', handleViewActivated);
+      handleSaleUpdated.cancelar();
       window.removeEventListener('ventas-updated', handleSaleUpdated);
     };
   }, [load]);
@@ -557,6 +536,8 @@ export default function Inventario({ setVista }) {
     setEditing((current) => (
       current?.producto?.id === productoId ? { ...current, ficha, reglas: withCompletitud(current.reglas, ficha), producto: productoPatch ? { ...current.producto, ...productoPatch } : current.producto } : current
     ));
+    // Una lista pedida antes de este guardado traería la ficha anterior.
+    if (inventarioRequest) load({ silent: true, force: true });
   };
 
   useEffect(() => {
@@ -568,7 +549,7 @@ export default function Inventario({ setVista }) {
         const next = deletedId
           ? current.filter((entry) => entry?.producto?.id && entry.producto.id !== deletedId)
           : current.filter((entry) => entry?.producto?.id).map((entry) => (
-            entry?.producto?.id === updated.id ? { ...entry, producto: updated } : entry
+            entry?.producto?.id === updated.id ? { ...entry, producto: { ...entry.producto, ...updated } } : entry
           ));
         writeInventarioCache(next);
         return next;
@@ -581,16 +562,16 @@ export default function Inventario({ setVista }) {
   const quickPatch = async (entry, patch) => {
     const id = entry?.producto?.id;
     if (!id) return;
-    setBusyId(id);
-    setError('');
-    try {
-      const ficha = await api.patch(`/inventario/${id}`, patch);
-      replaceFicha(id, ficha);
-    } catch (err) {
-      setError(err?.message || 'No se pudo actualizar el cotejo.');
-    } finally {
-      setBusyId(null);
-    }
+    // La clave del producto bloquea toda su ficha; la de la casilla indica cuál se guarda.
+    await ejecutar([id, ...Object.keys(patch).map((key) => `${id}:${key}`)], async () => {
+      setError('');
+      try {
+        const ficha = await api.patch(`/inventario/${id}`, patch);
+        replaceFicha(id, ficha);
+      } catch (err) {
+        setError(err?.message || 'No se pudo actualizar el cotejo.');
+      }
+    });
   };
 
   const requestQuickCheck = (entry, key, checked) => {
@@ -654,7 +635,7 @@ export default function Inventario({ setVista }) {
     try {
       await api.del(`/accesorios/fusiones/${id}`);
       setEditing(null);
-      await load({ silent: true });
+      load({ silent: true, force: true });
     } catch (error) {
       setNotice(error?.message || 'No se pudieron separar los lotes.');
     } finally {
@@ -726,7 +707,7 @@ export default function Inventario({ setVista }) {
         productoIds, revision: editing.producto.accesoriosStock?.revision ?? 0,
       });
       setEditing((current) => current?.producto.id === id ? replaceStock(current, stock) : current);
-      await load({ silent: true });
+      load({ silent: true, force: true });
       return true;
     } catch (error) {
       setNotice(error?.data?.message || error?.message || 'No se pudieron actualizar los accesorios incluidos.');
@@ -844,7 +825,7 @@ export default function Inventario({ setVista }) {
       if (simpleAccessoryPhoto) await api.post(`/inventario/${producto.id}/foto`, { dataUrl: simpleAccessoryPhoto });
       setSimpleAccessoryOpen(false);
       setFilter('accesorios');
-      await load({ silent: true });
+      load({ silent: true, force: true });
     } catch (err) {
       setSimpleAccessoryError(err?.message || 'No se pudo agregar el accesorio.');
     } finally {
@@ -1021,7 +1002,11 @@ export default function Inventario({ setVista }) {
         // Lotes fusionados y legados de catálogo (referencia sin empaque) conservan su identidad.
         const identidadFija = Boolean(editing.producto.fusionAccesorioId) || (editing.producto.referenciaId && !editing.producto.empaqueAccesorio);
         const empaqueAccesorio = esMica || identidadFija ? form.empaqueAccesorio : estadoAccesorio === 'nuevo' ? 'con_caja' : form.empaqueAccesorio;
-        updatedProduct = await api.patch(`/productos/${id}`, {
+        const productoCambio = costChanged || estadoAccesorio !== text(editing.producto.estado).toLowerCase()
+          || Boolean(empaqueAccesorio && empaqueAccesorio !== editing.producto.empaqueAccesorio)
+          || ['compradorAccesorio', 'nombreAccesorio', 'modelosCompatibles', 'esMica']
+            .some((campo) => JSON.stringify(form[campo]) !== JSON.stringify(savedEditorForm.current?.[campo]));
+        if (productoCambio) updatedProduct = await api.patch(`/productos/${id}`, {
           vendedor: form.compradorAccesorio || null,
           ...(estadoAccesorio !== text(editing.producto.estado).toLowerCase() ? { estado: estadoAccesorio } : {}),
           ...(empaqueAccesorio && empaqueAccesorio !== editing.producto.empaqueAccesorio
@@ -1054,7 +1039,7 @@ export default function Inventario({ setVista }) {
       }
       setEditing(null);
       setPhotoData('');
-      if (String(editing.producto.tipo).toLowerCase() === 'accesorios') await load({ silent: true });
+      if (String(editing.producto.tipo).toLowerCase() === 'accesorios') load({ silent: true, force: true });
     } catch (err) {
       setNotice(err?.message || 'No se pudo guardar la ficha.');
     } finally {
@@ -1073,7 +1058,7 @@ export default function Inventario({ setVista }) {
 
   const removePhoto = async () => {
     const id = editing?.producto?.id;
-    if (!id || (!editing?.ficha?.fotoUrl && !photoData)) return;
+    if (saving || !id || (!editing?.ficha?.fotoUrl && !photoData)) return;
     if (photoData && !editing?.ficha?.fotoUrl) {
       setPhotoData('');
       return;
@@ -1470,7 +1455,8 @@ export default function Inventario({ setVista }) {
               const costLot = costLots.find((lot) => Number(lot.stockActual) > 0) || costLots[0];
               const unitCost = accessoryUnitCost(costLot);
               const fusion = producto.fusionAccesorioId && producto.__lots ? accessoryPurchaseSummary(producto.__lots) : null;
-              const disabled = busyId === producto.id;
+              const disabled = ocupado(producto.id);
+              const guardandoCasilla = (key) => ocupado(`${producto.id}:${key}`);
               const garantiaResumen = accessoryStock ? '' : warrantySummary(producto, ficha);
               const fichaCompleta = Boolean(
                 ficha?.enAlmacen && ficha?.fotosTomadas && ficha?.marketplaceSubido,
@@ -1540,9 +1526,9 @@ export default function Inventario({ setVista }) {
                     {accessoryStock && <p className="mt-3 text-xs font-medium text-indigo-800">Comprado por: {text(producto.vendedor).toLowerCase() === 'ambos' ? 'Ambos (50/50)' : (producto.vendedor || 'Sin asignar')}</p>}
                     {accessoryStock ? (
                       <div className="mt-3 grid grid-cols-[1fr_1.35fr] gap-2 border-y border-slate-100 py-2">
-                        <label className={`flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-lg border px-2 text-xs font-semibold transition active:scale-[0.98] ${ficha?.enAlmacen ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
+                        <label aria-busy={guardandoCasilla('enAlmacen')} className={`flex min-h-12 ${disabled ? 'cursor-progress opacity-60' : 'cursor-pointer'} items-center justify-center gap-2 rounded-lg border px-2 text-xs font-semibold transition active:scale-[0.98] ${ficha?.enAlmacen ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
                           <input type="checkbox" className="sr-only" checked={Boolean(ficha?.enAlmacen)} disabled={disabled} onChange={() => requestQuickCheck(entry, 'enAlmacen', Boolean(ficha?.enAlmacen))} />
-                          <span className="text-base">{ficha?.enAlmacen ? <FiCheck /> : <FiArchive />}</span>Almacén
+                          <span className="text-base">{guardandoCasilla('enAlmacen') ? <FiRefreshCw className="animate-spin" /> : ficha?.enAlmacen ? <FiCheck /> : <FiArchive />}</span>Almacén
                         </label>
                         <div className="grid min-h-12 grid-cols-[1fr_auto_1fr] items-center rounded-lg border border-indigo-200 bg-indigo-50 px-2 text-center">
                           <div className="flex min-w-0 flex-col items-center justify-center"><strong className="block text-lg leading-5 text-indigo-800">{Number(producto.stockActual || 0)}</strong><span className="text-[10px] font-semibold text-indigo-700">disponibles</span></div>
@@ -1557,9 +1543,9 @@ export default function Inventario({ setVista }) {
                         ['fotosTomadas', <FiCamera />, 'Fotos', Boolean(ficha?.fotosTomadas)],
                         ['marketplaceSubido', <FiShoppingBag />, 'Marketplace', Boolean(ficha?.marketplaceSubido)],
                       ].map(([key, icon, label, checked]) => (
-                        <label key={key} className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border text-center font-semibold transition active:scale-[0.98] ${isTablet && !isLandscape ? 'min-h-14 px-1 py-2 text-[10px]' : 'min-h-16 p-2 text-[11px]'} ${checked ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
+                        <label key={key} aria-busy={guardandoCasilla(key)} className={`flex ${disabled ? 'cursor-progress opacity-60' : 'cursor-pointer'} flex-col items-center justify-center gap-1 rounded-xl border text-center font-semibold transition active:scale-[0.98] ${isTablet && !isLandscape ? 'min-h-14 px-1 py-2 text-[10px]' : 'min-h-16 p-2 text-[11px]'} ${checked ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
                           <input type="checkbox" className="sr-only" checked={checked} disabled={disabled} onChange={() => requestQuickCheck(entry, key, checked)} />
-                          <span className="text-lg">{checked ? <FiCheck /> : icon}</span>{label}
+                          <span className="text-lg">{guardandoCasilla(key) ? <FiRefreshCw className="animate-spin" /> : checked ? <FiCheck /> : icon}</span>{label}
                         </label>
                       ))}
                     </div>
@@ -1616,7 +1602,7 @@ export default function Inventario({ setVista }) {
       </div>
 
       {fusionando && <FusionAccesorios producto={fusionando} entries={displayEntries} nombre={buildNombre(fusionando)}
-        onClose={() => setFusionando(null)} onSaved={async () => { await load({ silent: true }); setFusionando(null); }} />}
+        onClose={() => setFusionando(null)} onSaved={() => { setFusionando(null); load({ silent: true, force: true }); }} />}
       {simpleAccessoryOpen && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Agregar accesorio simple" onMouseDown={(event) => { if (event.target === event.currentTarget && !simpleAccessorySaving) setSimpleAccessoryOpen(false); }}>
           <form onSubmit={saveSimpleAccessory} className="max-h-[95vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
@@ -1765,7 +1751,7 @@ export default function Inventario({ setVista }) {
                       <p className="mt-0.5 text-xs text-slate-500">Una sola foto representa todas las unidades.</p>
                       <div className="mt-2 flex flex-wrap gap-2">
                         <label className="cursor-pointer rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800">{photoPreview ? 'Cambiar foto' : 'Subir foto'}<input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" onChange={choosePhoto} className="sr-only" /></label>
-                        {photoPreview && <button type="button" onClick={removePhoto} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50">Quitar foto</button>}
+                        {photoPreview && <button type="button" disabled={saving} onClick={removePhoto} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-progress disabled:opacity-50">Quitar foto</button>}
                       </div>
                     </div>
                   </div>
@@ -1798,7 +1784,7 @@ export default function Inventario({ setVista }) {
                       <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" onChange={choosePhoto} className="sr-only" />
                     </label>
                     {photoPreview && <button type="button" onClick={() => openPhotoViewer(photoPreview, buildNombre(editing.producto))} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"><FiImage /> Ver foto</button>}
-                    {photoPreview && <button type="button" onClick={removePhoto} className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50"><FiTrash2 /> Eliminar</button>}
+                    {photoPreview && <button type="button" disabled={saving} onClick={removePhoto} className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 disabled:cursor-progress disabled:opacity-50"><FiTrash2 /> Eliminar</button>}
                   </div>
                 </div>
                 <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-slate-100">
@@ -1810,7 +1796,7 @@ export default function Inventario({ setVista }) {
                       <FiCamera /> {photoPreview ? 'Cambiar foto' : 'Subir foto'}
                       <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" onChange={choosePhoto} className="sr-only" />
                     </label>
-                    {photoPreview && <button type="button" onClick={removePhoto} className="flex h-11 w-11 items-center justify-center rounded-xl border border-red-200 text-red-600 hover:bg-red-50" title="Eliminar foto"><FiTrash2 /></button>}
+                    {photoPreview && <button type="button" disabled={saving} onClick={removePhoto} className="flex h-11 w-11 items-center justify-center rounded-xl border border-red-200 text-red-600 hover:bg-red-50 disabled:cursor-progress disabled:opacity-50" title="Eliminar foto"><FiTrash2 /></button>}
                   </div>
                 </div>
                 <p className="mt-2 text-xs text-slate-500">JPG, PNG, WEBP o HEIC. Máximo 8 MB. Se almacena en Cloudinary.</p>

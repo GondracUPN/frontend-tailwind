@@ -20,7 +20,7 @@ export default function AccessoryInformativeRate({ producto, onSaved }) {
     <p>Este dato documenta la compra. Los importes ya guardados se conservan.</p>
     <p>Cambio implícito en los valores guardados: {implicit == null ? 'No calculable' : implicit.toFixed(6)}</p>
     {value !== '' && implicit != null && Math.abs(Number(value) - implicit) > 0.000001 && <p role="status">El cambio ingresado difiere del implícito; compáralos antes de registrarlo.</p>}
-    <button type="button" disabled={saving || value === '' || !(Number(value) >= 0.0001)} onClick={save} className="rounded-lg border border-amber-400 px-3 py-2">{saving ? 'Registrando…' : 'Registrar cambio informativo'}</button>
+    <button type="button" aria-busy={saving} disabled={saving || value === '' || !(Number(value) >= 0.0001)} onClick={save} className="rounded-lg border border-amber-400 px-3 py-2">{saving ? 'Registrando…' : 'Registrar cambio informativo'}</button>
     {error && <p role="alert">{error}</p>}
   </section>;
 }

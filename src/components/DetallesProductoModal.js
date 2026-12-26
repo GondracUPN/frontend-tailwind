@@ -7,7 +7,7 @@ import FormProductoWatch from './formParts/FormProductoWatch';
 import FormProductoMacDesktop from './formParts/FormProductoMacDesktop';
 import FormProductoAirpods from './formParts/FormProductoAirpods';
 import { commercialSpecs } from '../utils/commercialSpecs';
-import { formatAppleWatchName } from '../utils/productName';
+import { formatAppleWatchName, formatProductModel } from '../utils/productName';
 import FormProductoOtro from './formParts/FormProductoOtro';
 import FormProductoAccessory from './formParts/FormProductoAccessory';
 import { summarizeCompatibleModels } from '../utils/compatibleModels';
@@ -315,7 +315,7 @@ export default function DetallesProductoModal({ producto, venta, productosAll = 
                           const specs = commercialSpecs(v.tipo, d).join(' | ');
                           return (
                             <li key={v.id}>
-                              <div className="text-sm font-medium">#{v.id} - {v.tipo}</div>
+                              <div className="text-sm font-medium">#{v.id} - {formatProductModel(v.tipo, d)}</div>
                               <div className="text-xs text-gray-600">{specs || 'Sin especificaciones'}</div>
                               <div className="text-xs text-gray-600">Accesorios: {accesorios || 'N/A'}</div>
                             </li>
@@ -546,7 +546,7 @@ export default function DetallesProductoModal({ producto, venta, productosAll = 
                               className={`flex flex-col gap-0.5 border rounded p-2 cursor-pointer ${checked ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 hover:border-indigo-200'} ${disabled ? 'opacity-50 cursor-not-allowed bg-gray-50' : ''}`}
                             >
                               <div className="flex items-center justify-between">
-                                <div className="font-medium text-sm">#{p.id}   {p.tipo}</div>
+                                <div className="font-medium text-sm">#{p.id}   {formatProductModel(p.tipo, d)}</div>
                                 <input
                                   type="checkbox"
                                   name="link-product"
@@ -561,7 +561,7 @@ export default function DetallesProductoModal({ producto, venta, productosAll = 
                                 />
                               </div>
                               <div className="text-xs text-gray-600">
-                                {[d.gama, d.generacion, d.procesador, d.tamano || d.tamanio, d.conexion, p.estado].filter(Boolean).join('   ')}
+                                {[d.almacenamiento, d.conexion, p.estado].filter(Boolean).join('   ')}
                               </div>
                               <div className="text-xs text-gray-500">
                                 Casillero: {p.tracking?.[0]?.casillero || 'N/A'}   Tracking: {getLastTrackingEstado(p) || 'N/A'}

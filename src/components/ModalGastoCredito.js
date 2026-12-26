@@ -373,11 +373,11 @@ export default function ModalGastoCredito({
 
           <div className="flex flex-col gap-2 pt-2 sm:flex-row sm:justify-end">
             <button type="button" className="w-full px-4 py-2 rounded bg-gray-200 text-gray-800 hover:bg-gray-300 sm:w-auto" onClick={onClose}>Cancelar</button>
-            <button type="submit" value="close" disabled={saving || !cards.length} className="w-full px-5 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 sm:w-auto">
+            <button type="submit" value="close" aria-busy={saving && savingAction === 'close'} disabled={saving || !cards.length} className="w-full px-5 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 sm:w-auto">
               {saving && savingAction === 'close' ? (mode === 'edit' ? 'Actualizando...' : 'Guardando...') : (mode === 'edit' ? 'Actualizar' : 'Guardar')}
             </button>
             {mode !== 'edit' && (
-              <button type="submit" value="continue" disabled={saving || !cards.length} className="w-full px-5 py-2 rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 sm:w-auto">
+              <button type="submit" value="continue" aria-busy={saving && savingAction === 'continue'} disabled={saving || !cards.length} className="w-full px-5 py-2 rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 sm:w-auto">
                 {saving && savingAction === 'continue' ? 'Guardando...' : 'Guardar y continuar'}
               </button>
             )}

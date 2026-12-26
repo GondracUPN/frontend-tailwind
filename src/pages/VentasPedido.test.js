@@ -106,8 +106,10 @@ test('separa lo que falta entregar, permite marcarlo sin pago y registrar pagos'
   expect(within(screen.getByRole('table', { name: 'Productos pendientes de pedido' })).getByText('MS-515').closest('tr')).toHaveTextContent('Entregado al cliente');
 
   getPedidoSalesSummary.mockResolvedValue({ rows: rows.map(r => r === deuda ? { ...r, entregado: true } : r) });
+  const cargas = getPedidoSalesSummary.mock.calls.length;
   fireEvent.click(porEntregar.getByRole('button', { name: 'Marcar entregado MS-530' }));
   await waitFor(() => expect(porEntregar.queryByText('MS-530')).not.toBeInTheDocument());
+  expect(getPedidoSalesSummary).toHaveBeenCalledTimes(cargas); // solo cambia la fila
   expect(api.patch).toHaveBeenCalledWith('/ventas/a-pedido/entrega', { ventaId: 436, entregado: true });
 
   fireEvent.click(screen.getByRole('button', { name: 'Registrar pago MS-530' }));
@@ -116,4 +118,26 @@ test('separa lo que falta entregar, permite marcarlo sin pago y registrar pagos'
   fireEvent.click(porEntregar.getByRole('button', { name: 'Registrar pago MS-541' }));
   expect(screen.getByText('Cuotas 7')).toBeVisible();
   expect(screen.queryByRole('button', { name: /SN|IMEI/ })).not.toBeInTheDocument();
+});
+
+test('marcar entregado muestra Guardando y no envía dos veces; si falla se puede reintentar', async () => {
+  finanzasApi.clientes.mockResolvedValue([]);
+  const fila = (n) => ({ id: `venta-${n}`, ventaId: n, productoId: n, codigoProducto: `MS-${n}`, cliente: 'Jorge', producto: 'iPad', fecha: '2026-11-29',
+    estadoPago: 'pagado', estadoPedido: 'cancelado_entregado', montoVenta: 10, entregado: false });
+  getPedidoSalesSummary.mockResolvedValue({ rows: [fila(601), fila(602)] });
+  const fallar = {};
+  api.patch.mockReset();
+  api.patch.mockImplementation((_, { ventaId }) => new Promise((resolve, reject) => { fallar[ventaId] = reject; }));
+  render(<VentasPedido />);
+  const tabla = within(await screen.findByRole('table', { name: 'Pedidos por entregar' }));
+  const boton = (n) => tabla.getByRole('button', { name: `Marcar entregado MS-${n}` });
+  await waitFor(() => expect(boton(601)).toBeEnabled());
+  fireEvent.click(boton(601));
+  fireEvent.click(boton(601));
+  fireEvent.click(boton(602));
+  expect(api.patch).toHaveBeenCalledTimes(2);
+  expect(boton(601)).toHaveTextContent('Guardando…');
+  fallar[601](new Error('red'));
+  await waitFor(() => expect(boton(601)).toBeEnabled());
+  expect(boton(602)).toBeDisabled();
 });

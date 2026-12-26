@@ -1374,7 +1374,7 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
             </button>
             <button
               type="submit"
-              disabled={saving || readingFile || (activeMode !== 'debito_gastos' && (activeMode !== 'debito_abonos' || hasAbonoPayments) && !cards.length) || loadingSystemRows || systemRowsError}
+              aria-busy={saving} disabled={saving || readingFile || (activeMode !== 'debito_gastos' && (activeMode !== 'debito_abonos' || hasAbonoPayments) && !cards.length) || loadingSystemRows || systemRowsError}
               className="px-5 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60"
             >
               {saving ? 'Guardando...' : 'Guardar masivo'}

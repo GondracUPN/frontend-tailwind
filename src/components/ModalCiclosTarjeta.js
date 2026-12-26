@@ -838,7 +838,7 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
                 </div>
                 {periodError && <div role="alert" className="text-red-700">{periodError}</div>}
                 <div className="flex gap-3">
-                  <button type="submit" disabled={savingPeriod} className="rounded bg-indigo-700 px-3 py-1 text-white">Guardar fechas</button>
+                  <button type="submit" disabled={savingPeriod} aria-busy={savingPeriod} className="rounded bg-indigo-700 px-3 py-1 text-white">{savingPeriod ? 'Guardando…' : 'Guardar fechas'}</button>
                   <button type="button" disabled={savingPeriod} onClick={() => setEditingPeriod(null)} className="px-2 text-gray-700">Cancelar</button>
                 </div>
               </form>

@@ -362,7 +362,7 @@ export default function CatalogSalesPending() {
               </select>
             </label>} />
         </div>
-        <button type="submit" disabled={manualSaving || manualLoading} className="rounded bg-emerald-700 px-4 py-2 font-medium text-white disabled:opacity-50">{manualSaving ? 'Registrando...' : 'Registrar venta'}</button>
+        <button type="submit" aria-busy={manualSaving} disabled={manualSaving || manualLoading} className="rounded bg-emerald-700 px-4 py-2 font-medium text-white disabled:opacity-50">{manualSaving ? 'Registrando...' : 'Registrar venta'}</button>
       </form>}
 
       {error && <p className="mt-3 text-sm text-red-700">{error}</p>}

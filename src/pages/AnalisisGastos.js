@@ -182,7 +182,7 @@ export default function AnalisisGastos({ setVista }) {
 
   useEffect(() => {
     if (!session.token) return undefined;
-    return subscribeGastosChanges(() => setGastosSyncVersion((version) => version + 1));
+    return subscribeGastosChanges(() => setGastosSyncVersion((version) => version + 1), 'analisisGastos');
   }, [session.token]);
 
   useEffect(() => {
@@ -1337,7 +1337,7 @@ export default function AnalisisGastos({ setVista }) {
               </button>
             )}
             <button type="button" onClick={() => setShowBolsaModal(false)} className="rounded-lg border px-4 py-2 text-sm hover:bg-gray-50">Cancelar</button>
-            <button type="submit" disabled={bolsaSaving} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-700 disabled:opacity-60">
+            <button type="submit" aria-busy={bolsaSaving} disabled={bolsaSaving} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-700 disabled:opacity-60">
               {bolsaSaving ? 'Guardando...' : bolsaModalAction === 'edit' ? 'Guardar cambios' : 'Guardar inversión'}
             </button>
           </div>

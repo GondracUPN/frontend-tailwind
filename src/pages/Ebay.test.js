@@ -9,6 +9,7 @@ import {
   splitProductSearchBatch,
   matchMacbookItem,
   matchIphoneItem,
+  matchesAnalyticsGroup,
 } from './Ebay';
 
 test.each([
@@ -227,4 +228,12 @@ test('iPhone por variante y sin numero no filtra', () => {
   expect(matchIphoneItem({ title: 'Apple iPhone 16e 128GB' }, { number: '16', model: 'e' })).toBe(true);
   expect(matchIphoneItem({ title: 'Apple iPhone 14 Plus 128GB' }, { number: '14', model: 'plus' })).toBe(true);
   expect(matchIphoneItem({ title: 'Apple iPhone 14 Pro 128GB' }, { number: '', model: '' })).toBe(true);
+});
+
+test('el iPad de tamaño único coincide aunque el anuncio no indique pulgadas', () => {
+  const airM1 = { tipo: 'ipad', gama: 'Air', proc: 'M1', pantalla: '10.9' };
+  expect(matchesAnalyticsGroup('Apple iPad Air M1 64GB Wi-Fi', airM1)).toBe(true);
+  expect(matchesAnalyticsGroup('Apple iPad Air M2 128GB Wi-Fi', airM1)).toBe(false);
+  expect(matchesAnalyticsGroup('Apple iPad Mini 6 64GB', { tipo: 'ipad', gama: 'Mini', proc: '', pantalla: '8.3' })).toBe(true);
+  expect(matchesAnalyticsGroup('Apple iPad Pro M4 256GB', { tipo: 'ipad', gama: 'Pro', proc: 'M4', pantalla: '13' })).toBe(false);
 });

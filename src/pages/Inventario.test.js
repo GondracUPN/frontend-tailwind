@@ -1084,7 +1084,7 @@ test('copia Wifi o GPS aunque el producto no tenga conexion celular', async () =
   }]);
   render(<Inventario setVista={jest.fn()} />);
 
-  expect(await screen.findByText('iPad Pro M4 13')).toBeInTheDocument();
+  expect(await screen.findByText('iPad Pro M4 13"')).toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: 'Completar ficha' }));
   fireEvent.click(screen.getByRole('button', { name: 'Copiar datos' }));
 
@@ -1404,4 +1404,24 @@ test('completa solo la compatibilidad de un accesorio Apple y respeta los cambio
 
   fireEvent.change(nombre, { target: { value: 'Cargador 20W' } });
   await waitFor(() => expect(dialog.queryByRole('button', { name: /Quitar iPad/ })).not.toBeInTheDocument());
+});
+
+test('al marcar una casilla muestra el avance, ignora clics repetidos y no libera otra ficha', async () => {
+  const otro = { ...entry, producto: { ...entry.producto, id: 43 } };
+  api.get.mockResolvedValue([entry, otro]);
+  const fin = {};
+  api.patch.mockImplementation((path) => new Promise((resolve) => { fin[path] = resolve; }));
+  render(<Inventario setVista={jest.fn()} />);
+  await waitFor(() => expect(screen.getAllByRole('checkbox', { name: 'Fotos' })).toHaveLength(2));
+  const fotos = () => screen.getAllByRole('checkbox', { name: 'Fotos' });
+  fireEvent.click(fotos()[0]);
+  fireEvent.click(fotos()[0]);
+  fireEvent.click(fotos()[1]);
+  expect(api.patch).toHaveBeenCalledTimes(2);
+  expect(fotos()[0]).toBeDisabled();
+  expect(fotos()[0].closest('label')).toHaveAttribute('aria-busy', 'true');
+  expect(screen.getAllByRole('checkbox', { name: 'Almacén' })[0].closest('label')).toHaveAttribute('aria-busy', 'false');
+  const [primera] = api.patch.mock.calls[0];
+  await act(async () => { fin[primera]({ fotosTomadas: true }); });
+  expect(screen.getAllByRole('checkbox', { name: 'Fotos' }).filter((box) => box.disabled)).toHaveLength(1);
 });

@@ -83,7 +83,7 @@ export default function CatalogoAppleAdmin() {
     <div className="bg-white border rounded-xl shadow p-4 space-y-3 md:col-span-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">Catálogo Apple (AppleDB + dataset propio)</h2>
-        <button type="button" onClick={syncNow} disabled={busy} className="px-3 py-2 rounded bg-indigo-600 text-white text-sm disabled:opacity-50">
+        <button type="button" onClick={syncNow} aria-busy={busy} disabled={busy} className="px-3 py-2 rounded bg-indigo-600 text-white text-sm disabled:opacity-50">
           {busy ? 'Procesando…' : 'Actualizar ahora'}
         </button>
       </div>

@@ -139,7 +139,7 @@ export default function PanelVentaCuotas({ adelantoId, onClose, onChanged, inici
     <div className="flex flex-wrap justify-end gap-2">
       {form.mode === 'edit' && form.index >= 0 && <button type="button" className={`${button} mr-auto text-red-700`} onClick={() => setConfirmacion({ type: 'remove', pago: resumen.pagos.find((item) => item.index === form.index) })}>Quitar pago</button>}
       <button type="button" className={button} onClick={() => { setForm(null); setError(''); }}>Volver</button>
-      <button type="submit" disabled={busy} className={primary}>{busy ? 'Guardando…' : form.mode === 'edit' ? 'Corregir pago' : form.mode === 'close' ? 'Cerrar venta' : 'Registrar pago'}</button>
+      <button type="submit" aria-busy={busy} disabled={busy} className={primary}>{busy ? 'Guardando…' : form.mode === 'edit' ? 'Corregir pago' : form.mode === 'close' ? 'Cerrar venta' : 'Registrar pago'}</button>
     </div>
   </form>;
 
@@ -161,7 +161,7 @@ export default function PanelVentaCuotas({ adelantoId, onClose, onChanged, inici
         {form && form.mode !== 'edit' && <div className="mt-4">{renderForm()}</div>}
         {confirmacion && <div className="mt-4 border-y border-red-200 py-3" role="group" aria-label="Confirmar acción">
           <p className="text-sm">{confirmacion.type === 'remove' ? `¿Quitar el pago de ${money(confirmacion.pago.monto)}? También se quita de Gastos.` : `¿Cancelar la reserva y devolver ${money(resumen.cobrado)}? También se quitan sus ingresos de Gastos y la devolución queda en el libro de pagos.`}</p>
-          <div className="mt-2 flex flex-wrap gap-2"><button type="button" className={button} onClick={() => setConfirmacion(null)}>Conservar</button><button type="button" disabled={busy} className={`${button} text-red-700`} onClick={() => mutate(() => confirmacion.type === 'remove' ? api.del(`/ventas/adelanto/${adelantoId}/cuotas/${confirmacion.pago.index}`) : api.del(`/ventas/adelanto/${adelantoId}`), confirmacion.type === 'remove' ? 'Pago quitado.' : 'Reserva cancelada.')}>{busy ? 'Guardando…' : confirmacion.type === 'remove' ? 'Quitar pago' : 'Cancelar reserva'}</button></div>
+          <div className="mt-2 flex flex-wrap gap-2"><button type="button" className={button} onClick={() => setConfirmacion(null)}>Conservar</button><button type="button" aria-busy={busy} disabled={busy} className={`${button} text-red-700`} onClick={() => mutate(() => confirmacion.type === 'remove' ? api.del(`/ventas/adelanto/${adelantoId}/cuotas/${confirmacion.pago.index}`) : api.del(`/ventas/adelanto/${adelantoId}`), confirmacion.type === 'remove' ? 'Pago quitado.' : 'Reserva cancelada.')}>{busy ? 'Guardando…' : confirmacion.type === 'remove' ? 'Quitar pago' : 'Cancelar reserva'}</button></div>
         </div>}
         {(!form || form.mode === 'edit') && !confirmacion && <footer className="mt-5 flex flex-wrap items-center justify-between gap-3">
           {!form && ['reservado', 'pagado'].includes(resumen.estado) && <button type="button" className={`${button} border-transparent text-red-700`} onClick={() => setConfirmacion({ type: 'cancel' })}>Cancelar reserva</button>}

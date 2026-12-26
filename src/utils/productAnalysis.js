@@ -112,7 +112,7 @@ export const modelLabel = (group) => {
   return gamaRaw ? `iPhone ${gamaRaw}` : 'iPhone';
 };
 
-const modelKeyOf = (g) => [g.tipo || 'otro', g.gama || '-', g.proc || '-', g.pantalla || '-', g.ram || '-', g.ssd || '-'].join('|');
+const modelKeyOf = (g) => [g.tipo || 'otro', g.gama || '-', g.proc || '-', g.pantalla || '-', g.ram || '-', g.ssd || '-', g.generacion || '-'].join('|');
 
 /**
  * Junta los grupos del backend (que vienen separados por estado) en un modelo,
@@ -123,7 +123,7 @@ export const mergeGroupsByModel = (groups = []) => {
   for (const g of groups) {
     const key = modelKeyOf(g);
     const model = byKey.get(key) || {
-      key, tipo: g.tipo, gama: g.gama, proc: g.proc, pantalla: g.pantalla, ram: g.ram, ssd: g.ssd,
+      key, tipo: g.tipo, gama: g.gama, proc: g.proc, pantalla: g.pantalla, generacion: g.generacion, ram: g.ram, ssd: g.ssd,
       label: modelLabel(g), estados: [], compras: [], ventas: [],
     };
     const estado = normalizeEstado(g.estado);

@@ -909,7 +909,7 @@ export default function ModalVenta({
               <button
                 className={`bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700 ${saving ? 'opacity-60 cursor-not-allowed' : ''}`}
                 onClick={handleSaveCreate}
-                disabled={saving}
+                aria-busy={saving} disabled={saving}
               >
                 {saving ? 'Guardando…' : 'Guardar'}
               </button>
@@ -1052,7 +1052,7 @@ export default function ModalVenta({
               <button
                 className={`bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700 ${saving ? 'opacity-60 cursor-not-allowed' : ''}`}
                 onClick={handleSaveEdit}
-                disabled={saving}
+                aria-busy={saving} disabled={saving}
               >
                 {saving ? 'Guardando…' : 'Guardar cambios'}
               </button>

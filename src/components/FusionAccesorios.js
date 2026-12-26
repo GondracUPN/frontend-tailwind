@@ -59,7 +59,7 @@ export default function FusionAccesorios({ producto, entries, nombre, onClose, o
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" disabled={saving} onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-2">Cancelar</button>
-          <button type="button" disabled={saving || !selected.length} onClick={submit} className="rounded-lg bg-indigo-700 px-3 py-2 text-white disabled:opacity-50">{saving ? 'Fusionando…' : 'Confirmar fusión'}</button>
+          <button type="button" aria-busy={saving} disabled={saving || !selected.length} onClick={submit} className="rounded-lg bg-indigo-700 px-3 py-2 text-white disabled:opacity-50">{saving ? 'Fusionando…' : 'Confirmar fusión'}</button>
         </div>
       </div>
     </div>

@@ -63,6 +63,15 @@ export default function AccessoryCatalogPanel({ revision, onEdit, open }) {
     try { setRows(await api.post('/accesorios/catalogo/sincronizar', {})); }
     catch (err) { setError(err.message); } finally { setBusy(false); }
   };
+  const resend = async (keys) => {
+    if (!keys.length) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const next = await api.post('/accesorios/catalogo/reenviar', { keys });
+      setRows(next); setChecked([]); setBlocked([]);
+      setMessage(next.some((row) => keys.includes(row.key) && (row.error || !row.enviado || row.cambios?.length)) ? 'Hay reenvíos pendientes; revisa el detalle y reintenta.' : 'Catálogo al día con lo que cambió en los accesorios seleccionados.');
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
+  };
   const codes = (row) => (row.codigos || []).map((code) => 'ACC-' + code).join(' · ');
   // Mismo criterio que el check individual: se puede retirar lo elegido o enviar lo disponible con ficha completa.
   const selectable = (row) => !!row.seleccionado || !!row.enviado || (Number(row.disponible) > 0 && !row.faltantes?.length);
@@ -84,12 +93,14 @@ export default function AccessoryCatalogPanel({ revision, onEdit, open }) {
   const blockedCount = new Set(blocked.map((row) => `${row.nombre}|${codes(row)}`)).size;
   const visible = rows.filter((row) => `${row.nombre} ${(row.codigos || []).map((code) => 'ACC-' + code).join(' ')}`.toLowerCase().includes(query.toLowerCase()));
   const sendable = rows.filter((row) => checked.includes(row.key) && !row.seleccionado && Number(row.disponible) > 0 && !row.faltantes?.length).map((row) => row.key);
+  const resendable = rows.filter((row) => checked.includes(row.key) && row.seleccionado && row.enviado).map((row) => row.key);
   const removable = rows.filter((row) => checked.includes(row.key) && (row.seleccionado || row.enviado)).map((row) => row.key);
   return <section aria-label="Accesorios en catálogo" className="space-y-4 bg-white p-5 sm:p-6">
-    <p className="text-sm text-slate-600">Selecciona los accesorios que quieres enviar a preparación. Allí podrás subir las fotos con marca de agua y publicarlos. No se publican al enviarlos.</p>
+    <p className="text-sm text-slate-600">Selecciona los accesorios que quieres enviar a preparación. Allí podrás subir las fotos con marca de agua y publicarlos. No se publican al enviarlos. Para actualizar los ya enviados, márcalos y usa «Reenviar seleccionados»: solo se envía lo que cambió aquí; lo demás se conserva como esté en el catálogo.</p>
     <div className="flex flex-wrap items-end gap-3">
       <label>Buscar en catálogo<input className="block rounded-lg border p-2" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
       <button type="button" disabled={busy || !sendable.length} onClick={() => change(sendable, true)} className="rounded-lg bg-indigo-600 p-2 text-white disabled:opacity-40">Enviar seleccionados ({sendable.length})</button>
+      <button type="button" disabled={busy || !resendable.length} onClick={() => resend(resendable)} className="rounded-lg border border-indigo-600 p-2 text-indigo-700 disabled:opacity-40">Reenviar seleccionados ({resendable.length})</button>
       <button type="button" disabled={busy || !removable.length} onClick={() => change(removable, false)} className="rounded-lg border p-2 disabled:opacity-40">Retirar seleccionados ({removable.length})</button>
       <button type="button" disabled={busy} onClick={retry} className="rounded-lg border p-2">Actualizar / reintentar</button>
     </div>
@@ -135,7 +146,7 @@ export default function AccessoryCatalogPanel({ revision, onEdit, open }) {
           {row.stockEnviado != null && <p className="text-xs text-slate-600">En último envío {row.stockEnviado}</p>}
           {!(Number(row.disponible) > 0) && <p className="text-amber-700">Sin stock</p>}</td>
         <td className="p-2"><span>{row.error ? 'Sincronización pendiente' : row.seleccionado && row.enviado ? row.disponible ? 'Enviado a preparación' : 'Enviado · agotado' : row.seleccionado ? 'Envío pendiente' : row.enviado ? 'Retiro pendiente' : 'No enviado'}</span>
-          {row.error && <p className="text-red-700">{row.error}</p>}{row.faltantes?.length > 0 && <p className="text-amber-700">Falta: {row.faltantes.join(', ')}.</p>}</td>
+          {row.cambios?.length > 0 && <p className="text-indigo-700">Cambió: {row.cambios.join(', ')}. Reenvía para aplicarlo.</p>}{row.error && <p className="text-red-700">{row.error}</p>}{row.faltantes?.length > 0 && <p className="text-amber-700">Falta: {row.faltantes.join(', ')}.</p>}</td>
         <td className="p-2"><div className="flex flex-wrap gap-2"><button type="button" disabled={busy || (!row.seleccionado && (!(Number(row.disponible) > 0) || !!row.faltantes?.length))} onClick={() => change([row.key], !row.seleccionado)} className="rounded-lg border p-2 disabled:opacity-40">{row.seleccionado ? 'Retirar del catálogo' : 'Enviar al catálogo'}</button><button type="button" onClick={() => edit(row)} className="rounded-lg border p-2">Completar ficha</button></div></td>
       </tr>)}
     </tbody></table></div> : <p className="text-sm text-slate-500">{sent ? 'No hay accesorios enviados que coincidan.' : 'No hay accesorios pendientes que coincidan.'}</p>}

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { recargarAlEstarVisible } from '../../utils/vistaActiva';
 import { Line } from 'react-chartjs-2';
 import './chartSetup';
 import CapitalPorPeriodo from './CapitalPorPeriodo';
@@ -115,11 +116,12 @@ export default function FinancialDashboard({ view = 'resumen', detalle = true, c
   const effectiveGroupBy = groupBy === 'auto' ? autoGroupBy(range.from, range.to) : groupBy;
   const paramsKey = JSON.stringify({ ...filters, ...range, groupBy: effectiveGroupBy, tipo, estado, ...advanced, budget, strategy });
   useEffect(() => {
-    const refresh = () => { invalidateAnalyticsCache(); setRetry((value) => value + 1); };
+    const refresh = recargarAlEstarVisible('analisis', () => { invalidateAnalyticsCache(); setRetry((value) => value + 1); });
     window.addEventListener('ventas-updated', refresh);
     window.addEventListener('productos-updated', refresh);
     window.addEventListener('gastos-updated', refresh);
     return () => {
+      refresh.cancelar();
       window.removeEventListener('ventas-updated', refresh);
       window.removeEventListener('productos-updated', refresh);
       window.removeEventListener('gastos-updated', refresh);

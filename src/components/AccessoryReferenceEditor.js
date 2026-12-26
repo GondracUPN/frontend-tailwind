@@ -20,6 +20,6 @@ export default function AccessoryReferenceEditor({ reference, onClose, onSaved }
     {Object.entries({ precioPublicadoSoles: 'Precio publicado', precioMinimoSoles: 'Precio mínimo', precioMayoristaSoles: 'Precio mayorista', cantidadMinimaMayorista: 'Cantidad mínima mayorista', fotoUrl: 'URL de foto' }).map(([key, label]) => <label className="block" key={key}>{label}<input className="mt-1 w-full rounded border p-2" type={key === 'fotoUrl' ? 'text' : 'number'} min={key === 'cantidadMinimaMayorista' ? '1' : '0'} step={key === 'cantidadMinimaMayorista' ? '1' : '0.01'} value={editing[key] ?? ''} onChange={(event) => setEditing((current) => ({ ...current, [key]: event.target.value }))} /></label>)}
     <label className="flex gap-2"><input type="checkbox" checked={editing.activo !== false} onChange={(event) => setEditing((current) => ({ ...current, activo: event.target.checked }))} />Referencia activa</label>
     {error && <p role="alert" className="text-red-700">{error}</p>}
-    <div className="flex justify-end gap-3"><button type="button" disabled={saving} onClick={onClose}>Cancelar</button><button disabled={saving} className="rounded bg-indigo-600 p-2 text-white">Guardar referencia</button></div>
+    <div className="flex justify-end gap-3"><button type="button" disabled={saving} onClick={onClose}>Cancelar</button><button disabled={saving} aria-busy={saving} className="rounded bg-indigo-600 p-2 text-white">Guardar referencia</button></div>
   </form></div>;
 }

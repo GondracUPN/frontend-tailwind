@@ -680,8 +680,8 @@ export default function ModalGastoDebito({
 
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" className="px-4 py-2 rounded bg-gray-200 text-gray-800 hover:bg-gray-300" onClick={onClose}>Cancelar</button>
-            <button type="submit" disabled={saving || (concepto==='pago_tarjeta' && !cards.length)} className="px-5 py-2 rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60">{saving && savingAction === 'save' ? 'Guardando...' : 'Guardar'}</button>
-            <button type="button" onClick={(e)=>submit(e, 'continue')} disabled={saving || (concepto==='pago_tarjeta' && !cards.length)} className="px-4 py-2 rounded border border-emerald-600 text-emerald-700 hover:bg-emerald-50 disabled:opacity-60">{saving && savingAction === 'continue' ? 'Guardando...' : 'Guardar y continuar'}</button>
+            <button type="submit" aria-busy={saving && savingAction === 'save'} disabled={saving || (concepto==='pago_tarjeta' && !cards.length)} className="px-5 py-2 rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60">{saving && savingAction === 'save' ? 'Guardando...' : 'Guardar'}</button>
+            <button type="button" onClick={(e)=>submit(e, 'continue')} aria-busy={saving && savingAction === 'continue'} disabled={saving || (concepto==='pago_tarjeta' && !cards.length)} className="px-4 py-2 rounded border border-emerald-600 text-emerald-700 hover:bg-emerald-50 disabled:opacity-60">{saving && savingAction === 'continue' ? 'Guardando...' : 'Guardar y continuar'}</button>
           </div>
         </form>}
       </div>

@@ -1,6 +1,8 @@
 import { getProductos, subscribeProductos } from '../services/productosStore';
+import { recargarAlEstarVisible } from '../utils/vistaActiva';
 import { setStoredValue, removeStoredValue, subscribeStorage } from '../utils/storageEvents';
 // src/pages/Productos.js
+import useAccionEnCurso from '../hooks/useAccionEnCurso';
 import React, { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react';
 import { ActionButton, PageHeader, StatCard, Disclosure, LoadingState, ErrorState, formatDisplayMoney } from '../components/ui/VisualUI';
 import api from '../api';  // cliente fetch centralizado
@@ -12,7 +14,7 @@ import { notifyGastosChanged } from '../utils/gastosSync';
 import ResumenCasilleros from '../components/ResumenCasilleros';
 import ProductToolbar from '../components/productos/ProductToolbar';
 import { FiEdit2, FiTrash2 } from 'react-icons/fi';
-import { formatAppleWatchName } from '../utils/productName';
+import { formatAppleWatchName, formatProductModel } from '../utils/productName';
 import { accessoryCategoryForModel } from '../utils/accessoryModels';
 import { costoNetoProducto, reembolsoUsd } from '../utils/costoProducto';
 import CatalogSalesPending from '../components/CatalogSalesPending';
@@ -579,6 +581,7 @@ export default function Productos({ setVista, setAnalisisBack }) {
   const [productoEnCasillero, setProductoEnCasillero] = useState(null);
   const [fotosManualSeed, setFotosManualSeed] = useState({ trackingEshop: '', fechaRecepcion: '' });
   const [snImeiScannerOpen, setSnImeiScannerOpen] = useState(false);
+  const { ejecutar, ocupado } = useAccionEnCurso();
   const [savingProductos, setSavingProductos] = useState(() => new Set());
   const [adelantoModo, setAdelantoModo] = useState(null); // 'select' | 'create' | 'detail' | 'complete'
   const [adelantoProducto, setAdelantoProducto] = useState(null);
@@ -933,23 +936,7 @@ export default function Productos({ setVista, setAnalisisBack }) {
     if (String(p.tipo || '').toLowerCase() === 'watch') {
       return formatAppleWatchName(p.detalle);
     }
-    if (String(p.tipo || '').toLowerCase() === 'ipad') {
-      const detalle = p.detalle || {};
-      const linea = detalle.gama === 'Normal' ? '' : detalle.gama;
-      const modelo = detalle.gama === 'Normal' || detalle.gama === 'Mini'
-        ? detalle.generacion
-        : detalle.procesador;
-      const tamano = detalle.tamano || detalle[keyTamano] || detalle.tamanio;
-      const pantalla = tamano && String(tamano) !== String(modelo || '') ? tamano : '';
-      return ['iPad', linea, modelo, pantalla].filter(Boolean).join(' ');
-    }
-    const parts = [
-      p.tipo,
-      p.detalle?.gama,
-      p.detalle?.procesador,
-        (p.detalle || {})['tamano'] || (p.detalle || {})[keyTamano] || (p.detalle || {})['tamanio']
-    ].filter(Boolean);
-    return parts.join(' ');
+    return formatProductModel(p.tipo, p.detalle);
   };
 
   const personalProductos = React.useMemo(() => {
@@ -2108,16 +2095,16 @@ const confirmAction = async () => {
         refreshProductos({ useCache: true, silent: true });
       }
     };
-    const salesChanged = () => {
+    const salesChanged = recargarAlEstarVisible('productos', () => {
       ventasPrefetchRef.current = null; // una venta nueva invalida la precarga
       fetchResumen({ refresh: true });
       Promise.resolve().then(() => refreshProductos({ force: true, useCache: false, silent: true }));
       setSalesRevision((value) => value + 1);
-    };
+    });
     window.addEventListener('app-view-activated', handleViewActivated);
     window.addEventListener('ventas-updated', salesChanged);
     window.addEventListener('gastos:changed', salesChanged);
-    return () => { window.removeEventListener('app-view-activated', handleViewActivated); window.removeEventListener('ventas-updated', salesChanged); window.removeEventListener('gastos:changed', salesChanged); };
+    return () => { salesChanged.cancelar(); window.removeEventListener('app-view-activated', handleViewActivated); window.removeEventListener('ventas-updated', salesChanged); window.removeEventListener('gastos:changed', salesChanged); };
   }, [refreshProductos, fetchResumen]);
 
   // Carga inicial: intenta cache, pero si no hay data hace fetch
@@ -3225,6 +3212,7 @@ const confirmAction = async () => {
 
                   const isSelected = selectedIds.has(p.id);
                   const guardando = savingProductos.has(p.id);
+                  const borrando = ocupado(`borrar:${p.id}`);
 
 
 
@@ -3234,7 +3222,7 @@ const confirmAction = async () => {
                     <tr
                       key={p.id}
                       style={{ contentVisibility: 'auto', containIntrinsicSize: '52px' }}
-                      className={`h-24 border-t hover:bg-gray-50 ${selectMode ? 'cursor-pointer' : ''} ${isSelected ? 'bg-indigo-50' : ''} ${(selectMode && disabledSel) ? 'opacity-60 cursor-not-allowed' : ''}`}
+                      className={`h-24 border-t hover:bg-gray-50 ${borrando ? 'opacity-50' : ''} ${selectMode ? 'cursor-pointer' : ''} ${isSelected ? 'bg-indigo-50' : ''} ${(selectMode && disabledSel) ? 'opacity-60 cursor-not-allowed' : ''}`}
                       onClick={() => {
                         if (!selectMode) return;
                         if (disabledSel) return;
@@ -3463,6 +3451,7 @@ const confirmAction = async () => {
                         <button
                           type="button"
                           onClick={(e) => { e.stopPropagation(); abrirCostos(p); }}
+                          disabled={borrando || guardando}
                           className="ux-button ux-button--sm whitespace-nowrap"
                           title="Editar precio, envío y otros costos"
                         >
@@ -3471,8 +3460,10 @@ const confirmAction = async () => {
                         </button>
                         <button
                           type="button"
-                          onClick={(e) => { e.stopPropagation(); handleDelete(p.id); }}
-                          className="ux-icon-button ux-icon-button--danger"
+                          onClick={(e) => { e.stopPropagation(); ejecutar(`borrar:${p.id}`, () => handleDelete(p.id)); }}
+                          disabled={borrando || guardando}
+                          aria-busy={borrando}
+                          className="ux-icon-button ux-icon-button--danger solo-icono"
                           title={`Borrar MS-${displayProductCode(p) ?? p.id}`}
                           aria-label={`Borrar MS-${displayProductCode(p) ?? p.id}`}
                         >
@@ -3544,9 +3535,11 @@ const confirmAction = async () => {
             <div className="flex items-center gap-2 mb-4 flex-wrap">
               <button
                 className="px-3 py-2 rounded bg-emerald-600 text-white hover:bg-emerald-700"
-                onClick={handleRecojoWhatsapp}
+                onClick={() => ejecutar('recojo', handleRecojoWhatsapp)}
+                disabled={ocupado('recojo')}
+                aria-busy={ocupado('recojo')}
               >
-                Marcar recogido
+                {ocupado('recojo') ? 'Guardando…' : 'Marcar recogido'}
               </button>
               <button
                 type="button"
@@ -3789,7 +3782,7 @@ const confirmAction = async () => {
               <button type="button" className="rounded-lg border border-gray-300 px-4 py-2 text-gray-700 hover:bg-gray-50" onClick={closeRecojoCostEdit} disabled={recojoCostSaving}>
                 Cancelar
               </button>
-              <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-700 disabled:opacity-60" disabled={recojoCostSaving}>
+              <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-700 disabled:opacity-60" aria-busy={recojoCostSaving} disabled={recojoCostSaving}>
                 {recojoCostSaving ? 'Guardando...' : 'Guardar'}
               </button>
             </div>
@@ -3833,7 +3826,7 @@ const confirmAction = async () => {
                 type="button"
                 className="px-4 py-2 rounded bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={handleContabilizarRecojo}
-                disabled={inventarioSaving || inventarioSelected.size === 0}
+                aria-busy={inventarioSaving} disabled={inventarioSaving || inventarioSelected.size === 0}
               >
                 {inventarioSaving ? 'Contabilizando...' : `Contabilizar (${inventarioSelected.size})`}
               </button>
@@ -3939,11 +3932,12 @@ const confirmAction = async () => {
               <button
                 type="button"
                 className="px-3 py-2 rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:bg-gray-300 disabled:text-gray-600 disabled:cursor-not-allowed"
-                disabled={!personalRecojoDate || personalSelected.size === 0}
-                onClick={handlePersonalRecogidoSelected}
+                disabled={!personalRecojoDate || personalSelected.size === 0 || ocupado('recojo-personal')}
+                aria-busy={ocupado('recojo-personal')}
+                onClick={() => ejecutar('recojo-personal', handlePersonalRecogidoSelected)}
                 title={!personalRecojoDate ? 'Elige una fecha de recojo' : ''}
               >
-                Marcar recogido
+                {ocupado('recojo-personal') ? 'Guardando…' : 'Marcar recogido'}
               </button>
               <button
                 type="button"
@@ -4058,8 +4052,8 @@ const confirmAction = async () => {
                                   <button
                                     type="button"
                                     className="rounded bg-emerald-600 px-2 py-1 text-xs text-white hover:bg-emerald-700 disabled:opacity-60"
-                                    onClick={savePersonalFechaEdit}
-                                    disabled={personalFechaSaving}
+                                    onClick={() => ejecutar('fecha-personal', savePersonalFechaEdit)}
+                                    aria-busy={personalFechaSaving} disabled={personalFechaSaving}
                                   >
                                     {personalFechaSaving ? 'Guardando...' : 'Guardar'}
                                   </button>
@@ -4119,7 +4113,9 @@ const confirmAction = async () => {
                                 <button
                                   type="button"
                                   className="px-2 py-1 rounded bg-amber-600 text-white hover:bg-amber-700"
-                                  onClick={() => handlePersonalDespacho(id)}
+                                  onClick={() => ejecutar(`personal:${id}`, () => handlePersonalDespacho(id))}
+                                  disabled={ocupado(`personal:${id}`)}
+                                  aria-busy={ocupado(`personal:${id}`)}
                                 >
                                   Despacho
                                 </button>
@@ -4127,7 +4123,9 @@ const confirmAction = async () => {
                               <button
                                 type="button"
                                 className="px-2 py-1 rounded bg-red-600 text-white hover:bg-red-700"
-                                onClick={() => handlePersonalRemove(id)}
+                                onClick={() => ejecutar(`personal:${id}`, () => handlePersonalRemove(id))}
+                                disabled={ocupado(`personal:${id}`)}
+                                aria-busy={ocupado(`personal:${id}`)}
                               >
                                 Quitar
                               </button>
@@ -4311,9 +4309,11 @@ const confirmAction = async () => {
                 <button
                   type="button"
                   className="w-full sm:w-auto px-3 py-2 rounded bg-violet-700 text-white hover:bg-violet-800"
-                  onClick={() => handleEshopexGuardarPersonal(eshopexVincularRow || {})}
+                  onClick={() => ejecutar('agregar-personal', () => handleEshopexGuardarPersonal(eshopexVincularRow || {}))}
+                  disabled={ocupado('agregar-personal')}
+                  aria-busy={ocupado('agregar-personal')}
                 >
-                  Agregar a Personal
+                  {ocupado('agregar-personal') ? 'Guardando…' : 'Agregar a Personal'}
                 </button>
               </div>
             </div>
@@ -4669,7 +4669,7 @@ const confirmAction = async () => {
               <button
                 type="button"
                 onClick={guardarAsignacionVendedores}
-                disabled={sellerAssignSaving}
+                aria-busy={sellerAssignSaving} disabled={sellerAssignSaving}
                 className="px-4 py-2 rounded bg-rose-700 text-white hover:bg-rose-800 disabled:opacity-60"
               >
                 {sellerAssignSaving ? 'Guardando...' : 'Guardar asignacion'}

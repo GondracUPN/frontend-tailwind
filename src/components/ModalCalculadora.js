@@ -7,7 +7,7 @@ import useAccessoryQuote from '../hooks/useAccessoryQuote';
 import React, { useMemo, useState } from 'react';
 import { TC_FIJO } from '../utils/tipoCambio';
 import api from '../api';
-import { formatAppleWatchName } from '../utils/productName';
+import { formatAppleWatchName, formatProductModel } from '../utils/productName';
 
 const fmtSoles = (v) => {
   const amount = Number(v);
@@ -34,7 +34,7 @@ const buildProductName = (product) => {
   const detail = product?.detalle || {};
   const type = clean(product?.tipo).toLowerCase();
   if (type === 'iphone') return ['iPhone', detail.numero, detail.modelo].map(clean).filter(Boolean).join(' ');
-  if (type === 'ipad') return ['iPad', detail.gama === 'Normal' ? '' : detail.gama].map(clean).filter(Boolean).join(' ');
+  if (type === 'ipad') return formatProductModel(type, { gama: detail.gama, generacion: ['Normal', 'Mini'].includes(detail.gama) || !detail.procesador ? detail.generacion : '' });
   if (type === 'watch') return formatAppleWatchName(detail);
   if (type === 'otro') return clean(detail.descripcionOtro) || 'Otro producto';
   if (type === 'accesorios') return clean(detail.modelo || detail.gama || detail.descripcionOtro) || 'Accesorio';

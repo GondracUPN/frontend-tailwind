@@ -108,7 +108,7 @@ export default function ModalAdelantoCreate({ producto, onClose, onSaved }) {
           <button
             className={`bg-amber-600 text-white px-6 py-2 rounded hover:bg-amber-700 ${saving ? 'opacity-60 cursor-not-allowed' : ''}`}
             onClick={handleSave}
-            disabled={saving}
+            aria-busy={saving} disabled={saving}
           >
             {saving ? 'Guardando...' : 'Guardar'}
           </button>

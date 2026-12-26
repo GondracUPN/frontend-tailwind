@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { recargarAlEstarVisible } from '../utils/vistaActiva';
 import { FiFileText } from 'react-icons/fi';
 import SaldosClientesPedido from '../components/finanzas/SaldosClientesPedido';
 import ProductosPedidoPendientes from '../components/finanzas/ProductosPedidoPendientes';
 import PagosVenta from '../components/finanzas/PagosVenta';
 import PanelVentaCuotas from '../components/ventas/PanelVentaCuotas';
 import ModalAdelantoCreate from '../components/ModalAdelantoCreate';
+import useAccionEnCurso from '../hooks/useAccionEnCurso';
 import { AccionesPedido, DialogoPedido, EtapaPedido, etapaPedido } from '../components/finanzas/AccionesPedido';
 import { ErrorBox, money } from '../components/finanzas/ui';
 import { limpiarError, sesionFinanciera } from '../services/finanzas';
@@ -36,40 +38,43 @@ function Card({title,value,sub}) { return <div className="rounded-xl border bg-w
 
 export default function VentasPedido({ setVista }) {
   const [revision, setRevision] = useState(null);
+  // Última carga del servidor: marcar una entrega no cambia saldos, así que no los vuelve a pedir.
+  const [cargada, setCargada] = useState(null);
   const [mes, setMes] = useState('');
   const [anio, setAnio] = useState('');
   const [clienteFiltro, setClienteFiltro] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [accion, setAccion] = useState(null);
-  const [marcando, setMarcando] = useState(null);
+  const { ejecutar, ocupado } = useAccionEnCurso();
   const [errorAccion, setErrorAccion] = useState('');
   const esAdmin = sesionFinanciera().esAdmin;
-  const solicitud = useRef({ version: 0 });
+  const solicitud = useRef({ version: 0, enCurso: false });
   const cargar = useCallback(async () => {
     const actual = ++solicitud.current.version;
+    solicitud.current.enCurso = true;
     setLoading(true);
     try {
       invalidateAnalyticsCache();
       const data = await getPedidoSalesSummary();
       if (actual !== solicitud.current.version) return;
       setRevision(data);
+      setCargada(data);
       setError('');
     } catch (e) { if (actual === solicitud.current.version) setError(e.message || 'No se pudieron cargar los pedidos.'); }
-    finally { if (actual === solicitud.current.version) setLoading(false); }
+    finally { if (actual === solicitud.current.version) { solicitud.current.enCurso = false; setLoading(false); } }
   }, []);
   useEffect(() => {
     const control = solicitud.current;
     cargar();
-    const activar = event => { if (event.detail?.view === 'ventasPedido') cargar(); };
-    window.addEventListener('ventas-updated', cargar);
-    window.addEventListener('productos-updated', cargar);
-    window.addEventListener('app-view-activated', activar);
+    const avisar = recargarAlEstarVisible('ventasPedido', () => cargar(), { alAbrir: true });
+    window.addEventListener('ventas-updated', avisar);
+    window.addEventListener('productos-updated', avisar);
     return () => {
       control.version++;
-      window.removeEventListener('ventas-updated', cargar);
-      window.removeEventListener('productos-updated', cargar);
-      window.removeEventListener('app-view-activated', activar);
+      avisar.cancelar();
+      window.removeEventListener('ventas-updated', avisar);
+      window.removeEventListener('productos-updated', avisar);
     };
   }, [cargar]);
   const pedidoData = revision, pedidoLoading = loading, pedidoError = error, loadPedido = cargar;
@@ -150,15 +155,18 @@ export default function VentasPedido({ setVista }) {
  );
  const cerrarAccion = useCallback(() => setAccion(null), []);
  const marcarEntrega = async (row, entregado) => {
- setMarcando(row.id);
  setErrorAccion('');
  try {
- await api.patch('/ventas/a-pedido/entrega', { ...(row.ventaId ? { ventaId: row.ventaId } : { adelantoId: row.adelantoId }), entregado });
- await cargar();
+ const marca = await api.patch('/ventas/a-pedido/entrega', { ...(row.ventaId ? { ventaId: row.ventaId } : { adelantoId: row.adelantoId }), entregado });
+ invalidateAnalyticsCache();
+ // Una carga ya en curso traería el estado anterior: en ese caso se vuelve a pedir.
+ if (solicitud.current.enCurso) cargar();
+ setRevision((current) => current && ({ ...current, rows: (current.rows || []).map((item) =>
+ (row.ventaId ? item.ventaId === row.ventaId : !item.ventaId && item.adelantoId === row.adelantoId)
+ ? { ...item, entregado, fechaEntrega: marca?.fechaEntrega ?? null } : item) }));
  } catch (e) { setErrorAccion(limpiarError(e)); }
- finally { setMarcando(null); }
  };
- const renderAcciones = (row) => esAdmin ? <AccionesPedido row={row} ocupado={marcando === row.id} onEntrega={marcarEntrega}
+ const renderAcciones = (row) => esAdmin ? <AccionesPedido row={row} ocupado={ocupado(row.id)} onEntrega={(r, entregado) => ejecutar(r.id, () => marcarEntrega(r, entregado))}
  onPagar={(r) => setAccion({ tipo: 'pago', row: r })} /> : null;
  const tablaProps = { loading: pedidoLoading, fmtDate, renderEstado: renderPedidoEstado, renderMoney: renderPedidoMoney,
  renderEtapa: (row) => <EtapaPedido row={row} />, etapaDe: etapaPedido, renderAcciones };
@@ -175,7 +183,7 @@ export default function VentasPedido({ setVista }) {
     onClick={() => { setMes(''); setAnio(''); setClienteFiltro(''); }}>Limpiar filtros</button>
 </div>
  <div className="space-y-6 mb-8">
- <SaldosClientesPedido revision={pedidoData} onComprar={setVista ? () => setVista('inventario') : undefined} />
+ <SaldosClientesPedido revision={cargada} onComprar={setVista ? () => setVista('inventario') : undefined} />
  <div className="bg-white rounded-xl border shadow-sm p-5">
  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
  <div>

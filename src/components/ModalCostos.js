@@ -1,4 +1,5 @@
 // src/components/ModalCostos.js
+import useAccionEnCurso from '../hooks/useAccionEnCurso';
 import React, { useState, useEffect } from 'react';
 import api from '../api';
 import ModalCloseButton from './ModalCloseButton';
@@ -7,6 +8,7 @@ const SHIPPING_FIELDS = ['costoEnvio', 'costoEnvioProrrateado'];
 const RATE_FIELDS = ['peso', 'valorDec', 'fechaCompra'];
 
 export default function ModalCostos({ producto, onClose, onSaved }) {
+  const { ejecutar, ocupado } = useAccionEnCurso();
   const [form, setForm] = useState({
     valorProducto: '',
     valorDec:       '',
@@ -80,7 +82,7 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
     return '';
   };
 
-  const handleSave = async () => {
+  const guardarCostos = async () => {
   if (compraLima && (form.valorProducto === '' || !Number.isFinite(Number(form.valorProducto)) || Number(form.valorProducto) < 0)) {
     alert('Ingresa el precio de la compra en soles.');
     return;
@@ -144,12 +146,15 @@ export default function ModalCostos({ producto, onClose, onSaved }) {
         <div className="flex justify-end mt-6 space-x-2">
           <button
             className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700"
-            onClick={handleSave}
+            onClick={() => ejecutar('guardar', guardarCostos)}
+            disabled={ocupado('guardar')}
+            aria-busy={ocupado('guardar')}
           >
-            Guardar
+            {ocupado('guardar') ? 'Guardando…' : 'Guardar'}
           </button>
           <button
-            className="bg-gray-300 text-gray-800 px-4 py-2 rounded hover:bg-gray-400"
+            className="bg-gray-300 text-gray-800 px-4 py-2 rounded hover:bg-gray-400 disabled:opacity-60"
+            disabled={ocupado('guardar')}
             onClick={onClose}
           >
             Cancelar

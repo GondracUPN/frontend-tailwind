@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { recargarAlEstarVisible } from '../utils/vistaActiva';
 import { FiArrowLeft, FiRefreshCw } from 'react-icons/fi';
 import SalesProjection from '../components/analytics/SalesProjection';
 import { getAnalyticsSummary, invalidateAnalyticsCache } from '../services/analytics';
@@ -15,14 +16,13 @@ export default function Proyeccion({ setVista }) {
   }, []);
 
   useEffect(() => {
-    const onActivated = (event) => { if (event?.detail?.view === 'proyeccion') refresh(); };
-    window.addEventListener('ventas-updated', refresh);
-    window.addEventListener('productos-updated', refresh);
-    window.addEventListener('app-view-activated', onActivated);
+    const avisar = recargarAlEstarVisible('proyeccion', refresh, { alAbrir: true });
+    window.addEventListener('ventas-updated', avisar);
+    window.addEventListener('productos-updated', avisar);
     return () => {
-      window.removeEventListener('ventas-updated', refresh);
-      window.removeEventListener('productos-updated', refresh);
-      window.removeEventListener('app-view-activated', onActivated);
+      avisar.cancelar();
+      window.removeEventListener('ventas-updated', avisar);
+      window.removeEventListener('productos-updated', avisar);
     };
   }, [refresh]);
 

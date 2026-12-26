@@ -73,7 +73,7 @@ function LoanForm({ loan, busy, onCancel, onSave }) {
       )}
       <p className="mt-2 text-sm text-gray-600">{loan ? 'Si corriges el monto pedido, se ajustará la diferencia en efectivo.' : 'Al guardar, el monto pedido se suma al efectivo.'}</p>
       <div className="mt-4 flex flex-wrap gap-2">
-        <button className={primaryButton} disabled={busy}>{busy ? 'Guardando…' : 'Guardar préstamo'}</button>
+        <button className={primaryButton} aria-busy={busy} disabled={busy}>{busy ? 'Guardando…' : 'Guardar préstamo'}</button>
         <button className={secondaryButton} type="button" disabled={busy} onClick={onCancel}>Cancelar</button>
       </div>
     </form>

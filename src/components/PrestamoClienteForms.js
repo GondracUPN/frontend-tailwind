@@ -72,7 +72,7 @@ export function NuevoPrestamoForm({ ownerUserId, onCancel, onSaved }) {
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     <div className="flex justify-end gap-2">
       <button type="button" onClick={onCancel} className="rounded border border-slate-300 px-4 py-2 hover:bg-slate-50">Cancelar</button>
-      <button type="submit" disabled={saving} className="rounded bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60">{saving ? 'Guardando…' : 'Guardar préstamo'}</button>
+      <button type="submit" aria-busy={saving} disabled={saving} className="rounded bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60">{saving ? 'Guardando…' : 'Guardar préstamo'}</button>
     </div>
   </form>;
 }
@@ -105,7 +105,7 @@ function PrestamoPersonaForm({ debt, onSaved }) {
     </label>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     <div className="flex justify-end gap-2">
-      <button type="submit" disabled={saving} className="rounded bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60">{saving ? 'Guardando…' : 'Guardar nombre'}</button>
+      <button type="submit" aria-busy={saving} disabled={saving} className="rounded bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60">{saving ? 'Guardando…' : 'Guardar nombre'}</button>
     </div>
   </form>;
 }
@@ -144,6 +144,7 @@ export function DetallePrestamo({ debt, onChanged }) {
             aria-label={`Anular devolución de ${money(payment.amount)} del ${payment.date}`} className="text-xs font-medium text-red-700 hover:underline disabled:opacity-50">Anular</button></span>
       </li>)}
     </ul>}
+    {saving && <p role="status" className="text-sm text-slate-600">Guardando…</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
       <p className="text-xs text-slate-500">Al quitarlo de D.Extra, el préstamo sigue en Gastos.</p>
@@ -214,7 +215,7 @@ export function ModalDevolucionPrestamo({ debt, onClose, onSaved }) {
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" disabled={saving} onClick={onClose} className="rounded border border-slate-300 px-4 py-2 hover:bg-slate-50">Cancelar</button>
-        <button type="submit" disabled={saving} className="rounded bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60">{saving ? 'Guardando…' : 'Registrar devolución'}</button>
+        <button type="submit" aria-busy={saving} disabled={saving} className="rounded bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60">{saving ? 'Guardando…' : 'Registrar devolución'}</button>
       </div>
     </form>
   </div>;

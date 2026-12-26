@@ -1,4 +1,5 @@
 import VentaResolutionModal from '../components/VentaResolutionModal';
+import useAccionEnCurso from '../hooks/useAccionEnCurso';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import api from '../api';
 import EditarIngresoVenta from '../components/ventas/EditarIngresoVenta';
@@ -328,7 +329,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
         .catch(() => {});
     };
     loadDetails();
-    const unsubscribe = subscribeGastosChanges(loadDetails);
+    const unsubscribe = subscribeGastosChanges(loadDetails, 'gastos');
     return () => { current = false; unsubscribe(); };
   }, [advanceIdsSignature]);
   const [debitConceptFilter, setDebitConceptFilter] = useState('all');
@@ -673,7 +674,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
     return subscribeGastosChanges(() => {
       if (Date.now() - ownReloadAtRef.current < 1000) return;
       reloadAll({ includeGastos: true, useCache: false, silent: true });
-    });
+    }, 'gastos');
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [token, isAdmin, targetUserId]);
 
@@ -750,10 +751,16 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
     }
   };
 
+  // Avisar ya recarga este panel una vez: no hay que llamar además a reloadAll,
+  // que descargaba todos los gastos dos veces por cada guardado.
+  const avisarCambio = (detail) => {
+    ownReloadAtRef.current = 0;
+    notifyGastosChanged({ userId: targetUserId, ...detail });
+  };
   const upsertRow = (row) => {
     if (!row || !row.id) return;
     setRows((prev) => sortRows([row, ...prev.filter((r) => r.id !== row.id)]));
-    notifyGastosChanged({ action: 'upsert', userId: targetUserId, gastoId: row.id });
+    avisarCambio({ action: 'upsert', gastoId: row.id });
   };
 
   const debitRows = useMemo(
@@ -879,8 +886,9 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
   const onEdited = (row) => {
     setEditingGasto(null);
     if (row) upsertRow(row);
-    reloadAll({ includeGastos: true, useCache: false, silent: true });
+    else reloadAll({ includeGastos: true, useCache: false, silent: true });
   };
+  const { ejecutar, ocupado } = useAccionEnCurso();
   const onDelete = async (g) => {
     if (!g?.id) return;
     if (!window.confirm('Eliminar este gasto?')) return;
@@ -903,7 +911,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
     if (updated?.id) {
       setRows((current) => sortRows([updated, ...current.filter((row) => row.id !== updated.id)]));
     }
-    reloadAll({ includeGastos: true, useCache: false, silent: true });
+    ownReloadAtRef.current = 0;
     notifySalesChanged({ action: 'sale-payment', userId: targetUserId });
   };
 
@@ -1180,8 +1188,9 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                           ) : manualDebt ? (<div className="flex items-center gap-1">
                             {manualDebt.pending > 0 && <button type="button" title="Registrar pago de deuda" onClick={() => setPayingManualDebtId(manualDebt.manualDebtId)}
                               aria-haspopup="dialog" aria-label="Registrar pago de deuda" className={`${LOAN_ACTION_CLASS} border-emerald-300 text-sm font-semibold text-emerald-700 hover:bg-emerald-50`}>{debtCurrencySymbol(manualDebt.moneda)}</button>}
-                            <button type="button" title="Eliminar deuda" aria-label="Eliminar deuda" onClick={() => onDeleteManualDebt(manualDebt.manualDebtId)}
-                              className={`${LOAN_ACTION_CLASS} border-gray-300 text-red-600 hover:bg-red-50`}>
+                            <button type="button" title="Eliminar deuda" aria-label="Eliminar deuda" onClick={() => ejecutar(`deuda:${manualDebt.manualDebtId}`, () => onDeleteManualDebt(manualDebt.manualDebtId))}
+                              disabled={ocupado(`deuda:${manualDebt.manualDebtId}`)} aria-busy={ocupado(`deuda:${manualDebt.manualDebtId}`)}
+                              className={`solo-icono ${LOAN_ACTION_CLASS} border-gray-300 text-red-600 hover:bg-red-50`}>
                               <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4"><path d="M9 3.75A2.25 2.25 0 0 1 11.25 1.5h1.5A2.25 2.25 0 0 1 15 3.75V4.5h3.75a.75.75 0 0 1 0 1.5H5.25a.75.75 0 0 1 0-1.5H9v-.75ZM6.75 7.5h10.5l-.63 11.34a2.25 2.25 0 0 1-2.245 2.11H9.625a2.25 2.25 0 0 1-2.244-2.11L6.75 7.5Z" /></svg>
                             </button>
                           </div>
@@ -1193,8 +1202,8 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                                 className={`${LOAN_ACTION_CLASS} border-gray-300 text-gray-600 hover:bg-gray-100`}>
                                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4"><path d="M16.862 3.487a1.5 1.5 0 0 1 2.121 2.121l-10.02 10.02a4.5 4.5 0 0 1-1.757 1.07l-3.042.912a.75.75 0 0 1-.928-.928l.912-3.042a4.5 4.5 0 0 1 1.07-1.757l10.02-10.02Zm-2.12-.001L5.62 12.608a6 6 0 0 0-1.427 2.243l-.912 3.042a2.25 2.25 0 0 0 2.784 2.784l3.042-.912a6 6 0 0 0 2.243-1.427l9.121-9.121-6.433-6.433Z" /></svg>
                               </button>
-                              <button type="button" title="Eliminar préstamo" aria-label="Eliminar préstamo" disabled={deletingLoan !== null}
-                                onClick={() => onDeleteLoan(g.id)} className={`${LOAN_ACTION_CLASS} border-gray-300 text-red-600 hover:bg-red-50`}>
+                              <button type="button" title="Eliminar préstamo" aria-label="Eliminar préstamo" disabled={deletingLoan !== null} aria-busy={deletingLoan === g.id}
+                                onClick={() => onDeleteLoan(g.id)} className={`solo-icono ${LOAN_ACTION_CLASS} border-gray-300 text-red-600 hover:bg-red-50`}>
                                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4"><path d="M9 3.75A2.25 2.25 0 0 1 11.25 1.5h1.5A2.25 2.25 0 0 1 15 3.75V4.5h3.75a.75.75 0 0 1 0 1.5H5.25a.75.75 0 0 1 0-1.5H9v-.75ZM6.75 7.5h10.5l-.63 11.34a2.25 2.25 0 0 1-2.245 2.11H9.625a2.25 2.25 0 0 1-2.244-2.11L6.75 7.5Z" /></svg>
                               </button>
                             </div>
@@ -1208,7 +1217,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                             <button type="button" title="Editar" onClick={() => openEdit(g)} className="inline-flex items-center justify-center w-7 h-7 rounded border border-gray-300 text-gray-600 hover:bg-gray-100">
                               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4"><path d="M16.862 3.487a1.5 1.5 0 0 1 2.121 2.121l-10.02 10.02a4.5 4.5 0 0 1-1.757 1.07l-3.042.912a.75.75 0 0 1-.928-.928l.912-3.042a4.5 4.5 0 0 1 1.07-1.757l10.02-10.02Zm-2.12-.001L5.62 12.608a6 6 0 0 0-1.427 2.243l-.912 3.042a2.25 2.25 0 0 0 2.784 2.784l3.042-.912a6 6 0 0 0 2.243-1.427l9.121-9.121-6.433-6.433Z" /></svg>
                             </button>
-                            <button type="button" title="Borrar" onClick={() => onDelete(g)} className="inline-flex items-center justify-center w-7 h-7 rounded border border-gray-300 text-red-600 hover:bg-red-50">
+                            <button type="button" title="Borrar" onClick={() => ejecutar(`gasto:${g.id}`, () => onDelete(g))} disabled={ocupado(`gasto:${g.id}`)} aria-busy={ocupado(`gasto:${g.id}`)} className="solo-icono inline-flex items-center justify-center w-7 h-7 rounded border border-gray-300 text-red-600 hover:bg-red-50">
                               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4"><path d="M9 3.75A2.25 2.25 0 0 1 11.25 1.5h1.5A2.25 2.25 0 0 1 15 3.75V4.5h3.75a.75.75 0 0 1 0 1.5H5.25a.75.75 0 0 1 0-1.5H9v-.75ZM6.75 7.5h10.5l-.63 11.34a2.25 2.25 0 0 1-2.245 2.11H9.625a2.25 2.25 0 0 1-2.244-2.11L6.75 7.5Z" /></svg>
                             </button>
                           </div>
@@ -1322,7 +1331,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                           <button type="button" title="Editar" onClick={() => openEdit(g)} className="inline-flex items-center justify-center w-7 h-7 rounded border border-gray-300 text-gray-600 hover:bg-gray-100">
                             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4"><path d="M16.862 3.487a1.5 1.5 0 0 1 2.121 2.121l-10.02 10.02a4.5 4.5 0 0 1-1.757 1.07l-3.042.912a.75.75 0 0 1-.928-.928l.912-3.042a4.5 4.5 0 0 1 1.07-1.757l10.02-10.02Zm-2.12-.001L5.62 12.608a6 6 0 0 0-1.427 2.243l-.912 3.042a2.25 2.25 0 0 0 2.784 2.784l3.042-.912a6 6 0 0 0 2.243-1.427l9.121-9.121-6.433-6.433Z" /></svg>
                           </button>
-                          <button type="button" title="Borrar" onClick={() => onDelete(g)} className="inline-flex items-center justify-center w-7 h-7 rounded border border-gray-300 text-red-600 hover:bg-red-50">
+                          <button type="button" title="Borrar" onClick={() => ejecutar(`gasto:${g.id}`, () => onDelete(g))} disabled={ocupado(`gasto:${g.id}`)} aria-busy={ocupado(`gasto:${g.id}`)} className="solo-icono inline-flex items-center justify-center w-7 h-7 rounded border border-gray-300 text-red-600 hover:bg-red-50">
                             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4"><path d="M9 3.75A2.25 2.25 0 0 1 11.25 1.5h1.5A2.25 2.25 0 0 1 15 3.75V4.5h3.75a.75.75 0 0 1 0 1.5H5.25a.75.75 0 0 1 0-1.5H9v-.75ZM6.75 7.5h10.5l-.63 11.34a2.25 2.25 0 0 1-2.245 2.11H9.625a2.25 2.25 0 0 1-2.244-2.11L6.75 7.5Z" /></svg>
                           </button>
                         </div>
@@ -1355,7 +1364,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
           onClose={() => setShowBankImport(false)}
           onSaved={(row) => {
             if (row) upsertRow(row);
-            refreshTotals();
+            else refreshTotals();
           }}
         />
       )}
@@ -1371,7 +1380,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
           onSaved={(row, { keepOpen } = {}) => {
             if (!keepOpen) setShowDeb(false);
             if (row) upsertRow(row);
-            reloadAll({ includeGastos: true, useCache: false, silent: true });
+            else reloadAll({ includeGastos: true, useCache: false, silent: true });
           }}
         />
       )}
@@ -1385,7 +1394,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
           onSaved={(row, { keepOpen } = {}) => {
             if (!keepOpen) setShowCre(false);
             if (row) upsertRow(row);
-            refreshTotals();
+            else refreshTotals();
           }}
         />
       )}
@@ -1400,8 +1409,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
           onSaved={(createdRows, { failed = [] } = {}) => {
             if (Array.isArray(createdRows)) createdRows.forEach(upsertRow);
             if (failed.length) setErr(`Guardado masivo: ${failed.length} gasto(s) no pudieron guardarse. ${failed.slice(0, 3).join(' ')}`);
-            notifyGastosChanged({ action: 'bulk-create', userId: targetUserId });
-            reloadAll({ includeGastos: true, useCache: false, silent: true });
+            avisarCambio({ action: 'bulk-create' });
           }}
         />
         </Suspense>
@@ -1418,8 +1426,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
           onSaved={(createdRows, { failed = [] } = {}) => {
             if (Array.isArray(createdRows)) createdRows.forEach(upsertRow);
             if (failed.length) setErr(`Guardado masivo: ${failed.length} pago(s) no pudieron guardarse. ${failed.slice(0, 3).join(' ')}`);
-            notifyGastosChanged({ action: 'bulk-create', userId: targetUserId });
-            reloadAll({ includeGastos: true, useCache: false, silent: true });
+            avisarCambio({ action: 'bulk-create' });
           }}
         />
         </Suspense>
@@ -1432,8 +1439,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
           onClose={() => setShowTar(false)}
           onSaved={() => {
             setShowTar(false);
-            notifyGastosChanged({ action: 'cards', userId: targetUserId });
-            reloadAll({ includeGastos: false, useCache: false, silent: true });
+            avisarCambio({ action: 'cards' });
           }}
         />
       )}
@@ -1563,11 +1569,8 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
           onSaved={onEdited}
         />
       )}
-      {editingSaleId && <ModalEditarVentaIngreso saleId={editingSaleId} onClose={() => setEditingSaleId(null)} onSaved={() => {
-        const saleId = editingSaleId;
-        setEditingSaleId(null);
-        reloadAll({ includeGastos: true, useCache: false, silent: true });
-        notifyGastosChanged({ action: 'sale-edit', userId: targetUserId, ventaId: saleId });
+      {editingSaleId && <ModalEditarVentaIngreso saleId={editingSaleId} onClose={() => setEditingSaleId(null)} onSaved={(saleId) => {
+        avisarCambio({ action: 'sale-edit', ventaId: saleId });
         notifySalesChanged({ source: 'gastos', action: 'update', ventaId: saleId });
         window.dispatchEvent(new Event('productos-updated'));
       }} />}
@@ -1576,8 +1579,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
         setActiveAdelantos((current) => saved?.ventaId || saved?.canceladoAt
           ? current.filter((item) => item.id !== saved.id)
           : current.map((item) => item.id === saved?.id ? saved : item));
-        reloadAll({ includeGastos: true, useCache: false, silent: true });
-        notifyGastosChanged({ action: 'advance-edit', userId: targetUserId, adelantoId: saved?.id });
+        avisarCambio({ action: 'advance-edit', adelantoId: saved?.id });
         if (saved?.ventaId) notifySalesChanged({ source: 'gastos', action: 'update', ventaId: saved.ventaId });
         window.dispatchEvent(new Event('productos-updated'));
       }} />}
@@ -1599,9 +1601,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
           userId={targetUserId}
           onChanged={(createdRows) => {
             if (Array.isArray(createdRows)) createdRows.forEach(upsertRow);
-            else reloadAll({ includeGastos: true, useCache: false, silent: true });
-            notifyGastosChanged({ action: 'cuotas', userId: targetUserId });
-            refreshTotals();
+            avisarCambio({ action: 'cuotas' });
           }}
         />
       )}

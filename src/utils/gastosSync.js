@@ -1,3 +1,5 @@
+import { recargarAlEstarVisible } from './vistaActiva';
+
 export const GASTOS_CHANGED_EVENT = 'gastos:changed';
 const GASTOS_CHANGED_KEY = 'gastos:lastChanged';
 
@@ -18,11 +20,13 @@ export const notifyGastosChanged = (detail = {}) => {
   window.dispatchEvent(new CustomEvent(GASTOS_CHANGED_EVENT, { detail: payload }));
 };
 
-export const subscribeGastosChanges = (handler) => {
+// view: si esa página está oculta, la recarga espera a que se vuelva a abrir.
+export const subscribeGastosChanges = (handler, view) => {
   let timer = null;
+  const avisar = recargarAlEstarVisible(view, () => handler());
   const schedule = () => {
     window.clearTimeout(timer);
-    timer = window.setTimeout(() => handler(), 60);
+    timer = window.setTimeout(view ? avisar : () => handler(), 60);
   };
   const onStorage = (event) => {
     if (event.key === GASTOS_CHANGED_KEY) schedule();
@@ -37,6 +41,7 @@ export const subscribeGastosChanges = (handler) => {
   document.addEventListener('visibilitychange', onVisibility);
 
   return () => {
+    avisar.cancelar();
     window.clearTimeout(timer);
     window.removeEventListener(GASTOS_CHANGED_EVENT, schedule);
     window.removeEventListener('storage', onStorage);

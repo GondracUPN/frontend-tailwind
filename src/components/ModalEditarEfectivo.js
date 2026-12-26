@@ -81,7 +81,7 @@ export default function ModalEditarEfectivo({ onClose, onSaved, current }) {
             <button type="button" className="px-4 py-2 rounded bg-gray-200 text-gray-800 hover:bg-gray-300" onClick={onClose}>
               Cancelar
             </button>
-            <button type="submit" disabled={saving} className="px-5 py-2 rounded bg-gray-900 text-white hover:bg-black disabled:opacity-60">
+            <button type="submit" aria-busy={saving} disabled={saving} className="px-5 py-2 rounded bg-gray-900 text-white hover:bg-black disabled:opacity-60">
               {saving ? 'Guardando…' : 'Guardar'}
             </button>
           </div>

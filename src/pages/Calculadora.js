@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import api, { API_URL } from "../api";
 import { normalizeProductLookupUrl } from "../utils/productUrl";
-import { formatAppleWatchName } from "../utils/productName";
+import { formatAppleWatchName, formatProductModel } from "../utils/productName";
 
 /* =========================
    Constantes de negocio
@@ -341,7 +341,7 @@ const buildProductoLabel = (p) => {
   }
 
   if (tipo === 'ipad') {
-    const base = ['ipad', d?.gama, d?.procesador, tam].filter(Boolean).join(' ').trim();
+    const base = formatProductModel('ipad', d).toLowerCase();
     return [base || 'ipad', alm].filter(Boolean).join(' ').trim();
   }
 

@@ -11,7 +11,7 @@ import api from '../api';
 import { normalizeProductLookupUrl } from '../utils/productUrl';
 import { createExpenseWithDuplicateCheck, ExpenseDuplicateCancelledError } from '../utils/createExpense';
 import IncludedAccessories, { normalizeIncludedAccessories } from './IncludedAccessories';
-import { formatAppleWatchName } from '../utils/productName';
+import { formatAppleWatchName, formatProductModel } from '../utils/productName';
 import { calculateShippingWeight, describeAppleModelMatch } from '../utils/appleModelLookup';
 import FormProductoAirpods from './formParts/FormProductoAirpods';
 import { catalogImportDetalle, fetchAppleCatalog } from '../services/appleCatalog';
@@ -599,20 +599,8 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
     if (tipo.toLowerCase() === 'watch') {
       return formatAppleWatchName(d);
     }
-    if (tipo.toLowerCase() === 'iphone') {
-      return ['iPhone', d.numero, d.modelo, d.almacenamiento].filter(Boolean).join(' ');
-    }
-    if (tipo.toLowerCase() === 'ipad') {
-      const linea = d.gama === 'Normal' ? '' : d.gama;
-      const modelo = d.gama === 'Normal' || d.gama === 'Mini' ? d.generacion : d.procesador;
-      const tamano = d.tamano || d.tamanio;
-      const pantalla = tamano && String(tamano) !== String(modelo || '') ? tamano : '';
-      return ['iPad', linea, modelo, pantalla, d.almacenamiento].filter(Boolean).join(' ');
-    }
-    if (tipo.toLowerCase() === 'otro') {
-      return String(d.descripcionOtro || '').trim() || 'Otro';
-    }
-    return [tipo, d.gama, d.procesador, d.tamano || d.tamanio, d.almacenamiento].filter(Boolean).join(' ');
+    if (tipo.toLowerCase() === 'otro') return formatProductModel(tipo, d);
+    return [formatProductModel(tipo, d), d.almacenamiento].filter(Boolean).join(' ');
   };
 
   const getRecentTs = (p) => {
@@ -1567,7 +1555,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
                               className={`flex flex-col gap-1 border rounded-lg p-3 cursor-pointer transition shadow-sm ${checked ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 hover:border-indigo-200'} ${disabled ? 'opacity-60 cursor-not-allowed bg-gray-50' : ''}`}
                             >
                               <div className="flex items-center justify-between">
-                                <div className="font-medium text-sm text-gray-900">#{p.id} - {p.tipo}</div>
+                                <div className="font-medium text-sm text-gray-900">#{p.id} - {formatProductModel(p.tipo, p.detalle)}</div>
                                 <input
                                   type="checkbox"
                                   name="link-product"
@@ -1583,7 +1571,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
                                 />
                               </div>
                               <div className="text-xs text-gray-700">
-                                {[d.gama, d.generacion, d.procesador, d.tamano || d.tamanio, d.conexion, p.estado].filter(Boolean).join(' - ')}
+                                {[d.almacenamiento, d.conexion, p.estado].filter(Boolean).join(' - ')}
                               </div>
                               <div className="text-xs text-gray-600">
                                 Casillero: {p.tracking?.[0]?.casillero || 'N/A'} - Tracking: {getLastTrackingEstado(p) || 'N/A'}

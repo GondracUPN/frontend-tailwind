@@ -27,9 +27,9 @@ export function AccionesPedido({ row, ocupado, onEntrega, onPagar }) {
   const marcable = row.ventaId || row.adelantoId;
   const boton = `${btnCls} whitespace-nowrap`;
   return <div className="flex flex-wrap gap-1.5">
-    {marcable && <button type="button" className={boton} disabled={ocupado} aria-label={`${row.entregado ? 'Marcar no entregado' : 'Marcar entregado'} ${nombre}`}
-      onClick={() => onEntrega(row, !row.entregado)}>{row.entregado ? 'No entregado' : 'Marcar entregado'}</button>}
-    {row.estadoPago !== 'pagado' && <button type="button" className={boton} aria-label={`${marcable ? 'Registrar pago' : 'Registrar adelanto'} ${nombre}`}
+    {marcable && <button type="button" className={boton} disabled={ocupado} aria-busy={ocupado} aria-label={`${row.entregado ? 'Marcar no entregado' : 'Marcar entregado'} ${nombre}`}
+      onClick={() => onEntrega(row, !row.entregado)}>{ocupado ? 'Guardando…' : row.entregado ? 'No entregado' : 'Marcar entregado'}</button>}
+    {row.estadoPago !== 'pagado' && <button type="button" className={boton} disabled={ocupado} aria-label={`${marcable ? 'Registrar pago' : 'Registrar adelanto'} ${nombre}`}
       onClick={() => onPagar(row)}>{marcable ? 'Registrar pago' : 'Registrar adelanto'}</button>}
   </div>;
 }

@@ -11,7 +11,7 @@ import { finishTask, startTask, updateTask } from './services/backgroundOps';
 import { subscribeEshopexProgress } from './services/eshopexProgress';
 import api, { API_URL } from './api';
 import { normalizeProductLookupUrl } from './utils/productUrl';
-import { formatAppleWatchName } from './utils/productName';
+import { formatAppleWatchName, formatProductModel } from './utils/productName';
 import {
   FiActivity,
   FiArchive,
@@ -197,23 +197,8 @@ const getEshopexGuideKeysGlobal = (value) => {
 
 const buildNombreProductoGlobal = (p) => {
   if (!p) return '';
-  const keyTamano = 'tama\u00f1o';
-  if (p.tipo === 'otro') return (p.detalle?.descripcionOtro || '').trim() || 'Otros';
-  if (String(p.tipo || '').toLowerCase() === 'iphone') {
-    const numero = String(p.detalle?.numero || '').trim();
-    const modelo = String(p.detalle?.modelo || '').trim();
-    return ['iPhone', numero, modelo].filter(Boolean).join(' ');
-  }
-  if (String(p.tipo || '').toLowerCase() === 'watch') {
-    return formatAppleWatchName(p.detalle);
-  }
-  const parts = [
-    p.tipo,
-    p.detalle?.gama,
-    p.detalle?.procesador,
-    (p.detalle || {})['tamano'] || (p.detalle || {})[keyTamano] || (p.detalle || {})['tamanio'],
-  ].filter(Boolean);
-  return parts.join(' ');
+  if (String(p.tipo || '').toLowerCase() === 'watch') return formatAppleWatchName(p.detalle || {});
+  return formatProductModel(p.tipo, p.detalle);
 };
 
 const readProductosCache = () => {

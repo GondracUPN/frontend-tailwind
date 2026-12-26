@@ -91,7 +91,7 @@ export default function AccessoryIngresoModal({ initialReference, onClose, onSav
       <section aria-label="Resumen del ingreso" className="rounded-xl bg-indigo-50 p-4"><h3 className="font-semibold">4. Resumen antes de guardar</h3><p>Compra: {purchase.moneda} {money(total)}</p><p>Compra en soles: S/ {money(total * rate)}</p><p>Logística: S/ {money(shipping)}</p><strong>Total general: S/ {money(total * rate + shipping)}</strong>{purchase.tipo === 'importada' && <p className="text-sm">Los lotes quedan en tránsito hasta registrar su recojo.</p>}</section>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800">{error}</p>}
       {duplicateId && <button type="button" disabled={saving} onClick={useExisting} className="rounded-lg border border-indigo-300 p-3 text-indigo-800">Usar la referencia existente #{duplicateId}</button>}
-      <footer className="flex justify-end gap-3"><button type="button" disabled={saving} onClick={onClose}>Cancelar</button><button type="submit" disabled={saving} className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white">{saving ? 'Guardando…' : 'Guardar ingreso'}</button></footer>
+      <footer className="flex justify-end gap-3"><button type="button" disabled={saving} onClick={onClose}>Cancelar</button><button type="submit" aria-busy={saving} disabled={saving} className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white">{saving ? 'Guardando…' : 'Guardar ingreso'}</button></footer>
     </form>
   </div>;
 }

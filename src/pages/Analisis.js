@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { recargarAlEstarVisible } from '../utils/vistaActiva';
 
 
 
@@ -468,7 +469,7 @@ const buildTrendStats = (series = []) => {
 
 
 
- return `analytics:lastSummary:v7:${parts}`;
+ return `analytics:lastSummary:v8:${parts}`;
 
 
 
@@ -1063,21 +1064,17 @@ const renderCurvaChart = (costSeries, saleSeries) => {
  }, [load]);
 
  useEffect(() => {
- const reloadFresh = () => {
+ const reloadFresh = recargarAlEstarVisible('analisis', () => {
  invalidateAnalyticsCache();
  setHistoryRefreshKey((current) => current + 1);
  load();
- };
- const handleViewActivated = (event) => {
- if (event?.detail?.view === 'analisis') reloadFresh();
- };
+ }, { alAbrir: true });
  window.addEventListener('ventas-updated', reloadFresh);
  window.addEventListener('productos-updated', reloadFresh);
- window.addEventListener('app-view-activated', handleViewActivated);
  return () => {
+ reloadFresh.cancelar();
  window.removeEventListener('ventas-updated', reloadFresh);
  window.removeEventListener('productos-updated', reloadFresh);
- window.removeEventListener('app-view-activated', handleViewActivated);
  };
  }, [load]);
 

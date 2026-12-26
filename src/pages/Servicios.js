@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { recargarAlEstarVisible } from '../utils/vistaActiva';
 import api from '../api';
 import CatalogoAppleAdmin from '../components/CatalogoAppleAdmin';
 import EveryMacImportAdmin from '../components/EveryMacImportAdmin';
@@ -32,15 +33,11 @@ function UsuariosAdmin() {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    const handleViewActivated = (event) => {
-      if (event?.detail?.view === 'servicios') load();
-    };
-    const handleDataUpdated = () => load();
-    window.addEventListener('app-view-activated', handleViewActivated);
+    const handleDataUpdated = recargarAlEstarVisible('servicios', () => load(), { alAbrir: true });
     window.addEventListener('productos-updated', handleDataUpdated);
     window.addEventListener('ventas-updated', handleDataUpdated);
     return () => {
-      window.removeEventListener('app-view-activated', handleViewActivated);
+      handleDataUpdated.cancelar();
       window.removeEventListener('productos-updated', handleDataUpdated);
       window.removeEventListener('ventas-updated', handleDataUpdated);
     };

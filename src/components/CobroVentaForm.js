@@ -116,7 +116,7 @@ export default function CobroVentaForm({ gasto, onCancel, onSaved, compact = fal
       {error && <p id={`${id}-error`} role="alert" className="text-sm text-red-700">{error}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" onClick={onCancel} className="rounded border border-slate-300 px-4 py-2 hover:bg-slate-50">{compact ? 'Ocultar' : 'Cancelar'}</button>
-        <button type="submit" disabled={saving} className="rounded bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60">{saving ? 'Guardando…' : hasPaymentInput ? isCash ? 'Registrar depósito' : 'Registrar pago' : 'Guardar cambio'}</button>
+        <button type="submit" aria-busy={saving} disabled={saving} className="rounded bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60">{saving ? 'Guardando…' : hasPaymentInput ? isCash ? 'Registrar depósito' : 'Registrar pago' : 'Guardar cambio'}</button>
       </div>
     </form>
   );

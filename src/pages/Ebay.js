@@ -6,6 +6,7 @@ import { cancelTask, finishTask, startTask, updateTask } from '../services/backg
 import EbayBuyaModal from '../components/EbayBuyaModal';
 import { getAnalyticsSummary } from '../services/analytics';
 import { TC_FIJO } from '../utils/tipoCambio';
+import { ipadScreen } from '../utils/productName';
 
 const PAGE_SIZE = 140;
 // Safety limit per internal round. Rounds continue automatically until the
@@ -1118,7 +1119,7 @@ const computeSuggestedBuyRange = (group) => {
   };
 };
 
-const matchesAnalyticsGroup = (title, group) => {
+export const matchesAnalyticsGroup = (title, group) => {
   const normalizedTitle = normalizeTitleText(title);
   const type = normalizeTitleText(group?.tipo || '');
   const gama = normalizeTitleText(group?.gama || '');
@@ -1146,7 +1147,9 @@ const matchesAnalyticsGroup = (title, group) => {
     if (gama && gama !== 'normal' && !new RegExp(`\\b${escapeRegex(gama)}\\b`).test(normalizedTitle)) return false;
     if (gama === 'normal' && /\b(pro|air|mini)\b/.test(normalizedTitle)) return false;
     if (processor && !new RegExp(`\\b${escapeRegex(processor)}\\b`).test(normalizedTitle)) return false;
-    if (screen && !titleHasScreen(normalizedTitle, screen)) return false;
+    // Air M1 y Mini solo existen en un tamaño: el anuncio no tiene por qué indicarlo.
+    const soloUnTamano = gama === 'mini' || (gama === 'air' && ipadScreen({ gama, procesador: processor }) === screen);
+    if (screen && !soloUnTamano && !titleHasScreen(normalizedTitle, screen)) return false;
     return true;
   }
 

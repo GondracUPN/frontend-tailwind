@@ -103,7 +103,7 @@ function FormPago({ ventaId, saldo, cuentas, onDone, onCancel }) {
       <ErrorBox error={error} />
       <div className="flex justify-end gap-2">
         <button type="button" className={btnCls} onClick={onCancel}>Cancelar</button>
-        <button type="submit" className={btnPrimaryCls} disabled={saving}>{saving ? 'Guardando…' : 'Registrar pago'}</button>
+        <button type="submit" className={btnPrimaryCls} aria-busy={saving} disabled={saving}>{saving ? 'Guardando…' : 'Registrar pago'}</button>
       </div>
     </form>
   );
@@ -165,7 +165,7 @@ function FormEvento({ pago, tipo, cuentas, pendiente, onDone, onCancel }) {
       <ErrorBox error={error} />
       <div className="flex justify-end gap-2">
         <button type="button" className={btnCls} onClick={onCancel}>Cancelar</button>
-        <button type="submit" className={btnPrimaryCls} disabled={saving}>{saving ? 'Guardando…' : 'Guardar'}</button>
+        <button type="submit" className={btnPrimaryCls} aria-busy={saving} disabled={saving}>{saving ? 'Guardando…' : 'Guardar'}</button>
       </div>
     </form>
   );
@@ -213,9 +213,10 @@ function Conciliacion({ ventaId, cuentas, onDone }) {
               {cuentas.filter((c) => c.activo && DISPONIBLES.includes(c.tipo)).map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
             </select>
           </Campo>
-          <button type="button" className={btnPrimaryCls} disabled={saving} onClick={() => enviar('con_fecha')}>Confirmar</button>
+          <button type="button" className={btnPrimaryCls} disabled={saving} aria-busy={saving} onClick={() => enviar('con_fecha')}>Confirmar</button>
         </div>
       )}
+      {saving && <p role="status" className="text-sm text-slate-600">Guardando…</p>}
       <div className="mt-2"><ErrorBox error={error} /></div>
       {pendienteForzar && (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">

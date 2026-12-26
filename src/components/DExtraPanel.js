@@ -40,6 +40,7 @@ function DetalleDeudaManual({ debt, onChanged }) {
             aria-label={`Anular pago de ${money(payment.amount, debt.moneda)} del ${payment.date}`} className="text-xs font-medium text-red-700 hover:underline disabled:opacity-50">Anular</button></span>
       </li>)}
     </ul>}
+    {saving && <p role="status" className="text-sm text-slate-600">Guardando…</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     <div className="flex justify-end border-t border-slate-200 pt-3">
       <button type="button" disabled={saving} onClick={removeDebt}

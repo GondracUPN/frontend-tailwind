@@ -88,3 +88,40 @@ body {
     animation: none;
   }
 }
+
+/* Respuesta inmediata al pulsar y aviso mientras el servidor contesta (aria-busy). */
+button:active:not(:disabled) {
+  filter: brightness(0.9);
+}
+
+button[aria-busy='true'] {
+  cursor: progress !important;
+  opacity: 0.75;
+}
+
+button[aria-busy='true']::before {
+  content: '';
+  display: inline-block;
+  flex-shrink: 0;
+  width: 0.9em;
+  height: 0.9em;
+  margin-right: 0.45em;
+  vertical-align: -0.1em;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 9999px;
+  animation: accion-en-curso 700ms linear infinite;
+}
+
+button[aria-busy='true'] > svg {
+  display: none;
+}
+
+/* Botones que solo llevan un icono: el indicador lo sustituye, centrado. */
+button[aria-busy='true'].solo-icono::before {
+  margin-right: 0;
+}
+
+@keyframes accion-en-curso {
+  to { transform: rotate(360deg); }
+}

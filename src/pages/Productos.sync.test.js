@@ -141,3 +141,21 @@ test('si el borrado falla muestra el error y no archiva', async () => {
   expect(window.alert).toHaveBeenCalledWith('HTTP 500 - fallo');
   expect(api.post).not.toHaveBeenCalledWith(expect.stringContaining('/archivar'), expect.anything());
 });
+
+test('borrar un producto muestra el avance y no se envía dos veces', async () => {
+  api.get.mockImplementation(async (url) => url === '/productos' ? [{ id: 7, tipo: 'iphone', tracking: [], valor: {}, detalle: {} }] : []);
+  let terminar;
+  api.del.mockImplementation(() => new Promise((resolve) => { terminar = resolve; }));
+  const confirmar = jest.spyOn(window, 'confirm').mockReturnValue(true);
+  render(<Productos />);
+  const [borrar] = await screen.findAllByLabelText(/^Borrar MS-/);
+  fireEvent.click(borrar);
+  fireEvent.click(borrar);
+  expect(api.del).toHaveBeenCalledTimes(1);
+  expect(confirmar).toHaveBeenCalledTimes(1);
+  expect(borrar).toBeDisabled();
+  expect(borrar).toHaveAttribute('aria-busy', 'true');
+  await act(async () => { terminar({}); });
+  expect(borrar).not.toBeInTheDocument();
+  confirmar.mockRestore();
+});

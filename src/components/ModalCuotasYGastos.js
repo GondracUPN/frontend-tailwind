@@ -1,3 +1,4 @@
+import useAccionEnCurso from '../hooks/useAccionEnCurso';
 import React, { useEffect, useMemo, useState } from 'react';
 import CloseX from './CloseX';
 import { API_URL } from '../api';
@@ -25,6 +26,7 @@ export default function ModalCuotasYGastos({ onClose, rows = [], userId, onChang
   const [editMonto, setEditMonto] = useState('');
   const [editTarjeta, setEditTarjeta] = useState('');
   const [editErr, setEditErr] = useState('');
+  const { ejecutar, ocupado } = useAccionEnCurso();
   const [editSaving, setEditSaving] = useState(false);
   const [editCards, setEditCards] = useState([]);
   const [editLoadingCards, setEditLoadingCards] = useState(false);
@@ -393,14 +395,15 @@ export default function ModalCuotasYGastos({ onClose, rows = [], userId, onChang
                             <div className="flex gap-2">
                               <button className="px-2 py-1 text-indigo-700 hover:bg-indigo-50 rounded border" onClick={()=>openEditar(g.key)}>Editar</button>
                               {findScheduleForGroup(g) ? (
-                                <button className="px-2 py-1 text-red-700 hover:bg-red-50 rounded border" title="Eliminar programación (no borra gastos históricos)" onClick={()=>eliminarMensual(g.key)}>Eliminar mensual</button>
+                                <button className="px-2 py-1 text-red-700 hover:bg-red-50 rounded border" title="Eliminar programación (no borra gastos históricos)" disabled={ocupado(g.key)} aria-busy={ocupado(g.key)} onClick={()=>ejecutar(g.key, () => eliminarMensual(g.key))}>Eliminar mensual</button>
                               ) : (
-                                <button className="px-2 py-1 text-green-700 hover:bg-green-50 rounded border" title="Crear programación mensual para este grupo" onClick={()=>crearMensual(g.key)}>Crear mensual</button>
+                                <button className="px-2 py-1 text-green-700 hover:bg-green-50 rounded border" title="Crear programación mensual para este grupo" disabled={ocupado(g.key)} aria-busy={ocupado(g.key)} onClick={()=>ejecutar(g.key, () => crearMensual(g.key))}>Crear mensual</button>
                               )}
                               <button
                                 className="px-2 py-1 text-white bg-red-600 hover:bg-red-700 rounded"
                                 title="Quita este grupo de 'Gastos mensuales' y elimina su programación futura (no borra históricos)"
-                                onClick={() => borrarDefinitivo(g.key)}
+                                disabled={ocupado(g.key)}
+                                onClick={() => ejecutar(g.key, () => borrarDefinitivo(g.key))}
                               >
                                 Quitar de mensuales
                               </button>
@@ -452,7 +455,7 @@ export default function ModalCuotasYGastos({ onClose, rows = [], userId, onChang
             </div>
             <div className="mt-4 flex justify-end gap-2">
               <button type="button" disabled={paySaving} className="px-4 py-2 rounded bg-gray-200 text-gray-800" onClick={()=>setPayOpen(false)}>Cancelar</button>
-              <button type="button" disabled={paySaving} className="px-5 py-2 rounded bg-blue-600 text-white disabled:opacity-60" onClick={pagarSeleccionados}>{paySaving ? 'Registrando...' : 'Registrar pagos'}</button>
+              <button type="button" aria-busy={paySaving} disabled={paySaving} className="px-5 py-2 rounded bg-blue-600 text-white disabled:opacity-60" onClick={pagarSeleccionados}>{paySaving ? 'Registrando...' : 'Registrar pagos'}</button>
             </div>
           </div>
         </div>
@@ -492,7 +495,7 @@ export default function ModalCuotasYGastos({ onClose, rows = [], userId, onChang
 
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" className="px-4 py-2 rounded bg-gray-200 text-gray-800 hover:bg-gray-300" onClick={closeEditar}>Cancelar</button>
-                <button type="submit" disabled={editSaving} className="px-5 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60">
+                <button type="submit" aria-busy={editSaving} disabled={editSaving} className="px-5 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60">
                   {editSaving ? 'Actualizando...' : 'Actualizar'}
                 </button>
               </div>

@@ -365,6 +365,7 @@ export default function SaldoClienteVenta({
                 <button
                   type="button"
                   disabled={busy || !Number(monto) || (restante > 0 && !pagado)}
+                  aria-busy={busy}
                   className={btnPrimaryCls}
                   onClick={() =>
                     ejecutar(() =>
@@ -444,6 +445,7 @@ export default function SaldoClienteVenta({
                 type="button"
                 className={btnPrimaryCls}
                 disabled={busy || !cuenta || !Number(monto)}
+                aria-busy={busy}
                 onClick={() =>
                   ejecutar(() =>
                     finanzasApi.devolverSaldo(Number(selected), {
