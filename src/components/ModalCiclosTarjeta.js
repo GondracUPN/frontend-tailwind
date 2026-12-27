@@ -125,6 +125,8 @@ const fmtDate = (d) =>
 const fmtPen = (value) => `S/ ${Number(value || 0).toFixed(2)}`;
 const fmtUsd = (value) => `$ ${Number(value || 0).toFixed(2)}`;
 
+const fmtBalance = ({ pen, usd }) => [usd > 0 && fmtUsd(usd), pen > 0 && fmtPen(pen)].filter(Boolean).join(' | ');
+
 const fixedCycle = (key, year, month) => {
   const row = FIXED_CYCLES[key]?.[month - 1];
   if (!row) return null;
@@ -239,10 +241,10 @@ const storedCycle = (config) => config && ({
   endExclusive: false,
 });
 
-export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear, selectedMonth, billingByCard = {} }) => {
+export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear, selectedMonth, billingByCard = {}, today = null }) => {
   const selectedDate = makeDate(selectedYear, selectedMonth, 1);
   let minDate = selectedDate;
-  let maxDate = selectedDate;
+  let maxDate = today && today > selectedDate ? today : selectedDate;
   rows.forEach((row) => {
     const dates = [parseYmd(row.fecha), parseYmd(row.cicloOverride && `${row.cicloOverride}-01`)];
     dates.filter(Boolean).forEach((date) => {
@@ -396,6 +398,23 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
         }
       }
     });
+
+    // Lo vencido sin pagar pasa al ciclo siguiente, y sigue pasando hasta uno que aún no vence.
+    if (today) {
+      const startOfToday = makeDate(today.getFullYear(), today.getMonth() + 1, today.getDate());
+      cycles.forEach((cycle, index) => {
+        const next = cycles[index + 1];
+        if (!next || cycle.cycle.due >= startOfToday) return;
+        const pen = cycle.pendingPenAmount;
+        const usd = cycle.pendingUsdAmount;
+        if (pen <= 0 && usd <= 0) return;
+        next.carriedIn = { pen, usd };
+        cycle.pendingPenAmount = 0;
+        cycle.pendingUsdAmount = 0;
+        next.pendingPenAmount = +(next.pendingPenAmount + pen).toFixed(2);
+        next.pendingUsdAmount = +(next.pendingUsdAmount + usd).toFixed(2);
+      });
+    }
 
     cycles.forEach((cycle) => {
       const paidPen = cycle.paidPenAmount + cycle.paidUsdAmount * TIPO_CAMBIO;
@@ -605,6 +624,7 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
       selectedYear: year,
       selectedMonth: m,
       billingByCard,
+      today: new Date(),
     });
   }, [rows, creditRows, cardKeys, month, billingByCard]);
 
@@ -829,6 +849,7 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
                         <div className="text-xs text-gray-500">
                           {fmtUsd(row.pendingUsdAmount)} | {fmtPen(row.pendingPenAmount)}
                         </div>
+                        {row.carriedIn && <div className="text-xs text-amber-700">Saldo anterior: {fmtBalance(row.carriedIn)}</div>}
                       </td>
                       <td className="p-2 text-right">{row.items.length + (row.cashbackItems?.length || 0)}</td>
                     </tr>

@@ -28,6 +28,49 @@ describe('ModalCiclosTarjeta', () => {
     expect(cycles.get(`${card}:2027-01`).pendingUsdAmount).toBe(211.88);
   });
 
+  describe('saldo sin pagar', () => {
+    const credit = { metodoPago: 'credito', moneda: 'PEN', tarjeta: 'interbank', concepto: 'gusto' };
+    const payment = { metodoPago: 'debito', concepto: 'pago_tarjeta', tarjetaPago: 'interbank', moneda: 'PEN', pagoObjetivo: 'PEN' };
+    // Ciclos de Interbank: noviembre vence el 20/11, diciembre el 21/12 y enero el 20/01.
+    const purchases = [
+      { ...credit, id: 1, fecha: '2026-10-05', monto: '100.00' },
+      { ...credit, id: 2, fecha: '2026-11-05', monto: '50.00' },
+    ];
+    const build = (today, extra = []) => {
+      const rows = [...purchases, ...extra];
+      return buildAllocatedCycles({
+        rows, creditRows: rows.filter((row) => row.metodoPago === 'credito'), cardKeys: ['interbank'],
+        selectedYear: 2026, selectedMonth: 12, today,
+      });
+    };
+    const pay98 = { ...payment, id: 9, fecha: '2026-11-18', monto: '98.00' };
+
+    it('pasa al ciclo siguiente solo cuando ya venció', () => {
+      const dueDay = build(new Date(2026, 10, 20, 18), [pay98]);
+      expect(dueDay.get('interbank:2026-11').pendingPenAmount).toBe(2);
+      expect(dueDay.get('interbank:2026-12').pendingPenAmount).toBe(50);
+
+      const after = build(new Date(2026, 10, 21), [pay98]);
+      expect(after.get('interbank:2026-11')).toMatchObject({ pendingPen: 0, paidPen: 98 });
+      expect(after.get('interbank:2026-12')).toMatchObject({ pendingPen: 52, usedPen: 50, carriedIn: { pen: 2, usd: 0 } });
+    });
+
+    it('se acumula por moneda hasta el primer ciclo que no ha vencido', () => {
+      const cycles = build(new Date(2026, 11, 27), [pay98, { ...credit, id: 3, fecha: '2026-11-06', moneda: 'USD', monto: '10.00' }]);
+      expect(cycles.get('interbank:2026-12').pendingPen).toBe(0);
+      expect(cycles.get('interbank:2027-01')).toMatchObject({ pendingPenAmount: 52, pendingUsdAmount: 10, carriedIn: { pen: 52, usd: 10 } });
+      expect(cycles.get('interbank:2027-02').pendingPen).toBe(0);
+    });
+
+    it('desaparece cuando un pago posterior lo cubre', () => {
+      const cycles = build(new Date(2026, 11, 27), [pay98, { ...payment, id: 10, fecha: '2026-12-15', monto: '52.00' }]);
+      ['2026-11', '2026-12', '2027-01'].forEach((ym) => {
+        expect(cycles.get(`interbank:${ym}`).pendingPen).toBe(0);
+        expect(cycles.get(`interbank:${ym}`).carriedIn).toBeUndefined();
+      });
+    });
+  });
+
   it('descuenta un reembolso en soles de IO y conserva el excedente para el siguiente ciclo', () => {
     const card = 'io';
     const credit = { metodoPago: 'credito', moneda: 'PEN', tarjeta: card };
