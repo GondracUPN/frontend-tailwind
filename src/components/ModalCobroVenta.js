@@ -1,4 +1,5 @@
 import React from 'react';
+import CloseX from './CloseX';
 import CobroVentaForm from './CobroVentaForm';
 
 export default function ModalCobroVenta({ gasto, onClose, onSaved }) {
@@ -9,7 +10,7 @@ export default function ModalCobroVenta({ gasto, onClose, onSaved }) {
       <div className="max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto overscroll-contain rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
         <div className="flex items-start justify-between gap-3">
           <div><h2 className="text-xl font-semibold">{isCash ? 'Depósitos de efectivo' : isX500 ? 'Cobros x500' : 'Cobro de deuda'}</h2><p className="text-sm text-slate-600">SKU: {gasto.saleSku || `Venta #${gasto.saleId}`}</p></div>
-          <button type="button" onClick={onClose} aria-label="Cerrar" className="text-xl text-slate-500">×</button>
+          <CloseX inline onClick={onClose} />
         </div>
         <CobroVentaForm gasto={gasto} onCancel={onClose} onSaved={onSaved} />
       </div>

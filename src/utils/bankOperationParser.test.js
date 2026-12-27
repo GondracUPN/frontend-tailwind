@@ -199,6 +199,46 @@ test('maps the two similar Visa products to different cards', () => {
   expect(cardTypeFromProduct('Visa Sapphire')).toBe('bcp_visa');
 });
 
+test('distingue Qore (Visa Signature), Amex y Sapphire en un mismo lote', () => {
+  const email = (product, last4, amount, operationNumber) => `Hola,
+     Realizaste un pago a tu tarjeta de S/ ${amount} desde tu Cuenta Digital Soles.
+       Monto pagado
+       S/ ${amount}
+       Operación realizada
+       Pago de tarjeta propia BCP
+       Fecha y hora
+       22 de Diciembre de 2026 - 07:44 PM
+       Pagado a
+       ${product}**** ${last4}
+       Desde
+       Cuenta Digital Soles**** 1111
+       Número de operación
+       ${operationNumber}`;
+  const result = parseBankOperations([
+    email('VISA SIGNATURE BCP', '9746', '120.00', '01000001'),
+    email('AMEX BLACK LATAM', '0962', '45.50', '01000002'),
+    email('VISA SAPPHIRE', '9984', '300.00', '01000003'),
+  ].map((text, index) => `===== OPERACIÓN BANCARIA ${index + 1} =====\n\n${text}`).join('\n\n'));
+
+  expect(result.errors).toEqual([]);
+  expect(result.operations.map(({ cardType, cardLast4, amount }) => [cardType, cardLast4, amount])).toEqual([
+    ['visa_qore', '9746', 120],
+    ['bcp_amex', '0962', 45.5],
+    ['bcp_visa', '9984', 300],
+  ]);
+});
+
+test.each([
+  ['9746', 'visa_qore'],
+  ['0962', 'bcp_amex'],
+  ['9984', 'bcp_visa'],
+])('en BCP los dígitos %s identifican la tarjeta aunque cambie el nombre', (last4, cardType) => {
+  ['VISA', 'AMEX', 'NOMBRE NUEVO'].forEach((product) => {
+    const email = SAMPLE.replace('Pagado a **AMEX Black LATAM Pass**\n**** 0962', `Pagado a\n${product}**** ${last4}`);
+    expect(parseBankOperation(email)).toMatchObject({ ok: true, operation: { cardType, cardLast4: last4 } });
+  });
+});
+
 test('supports bank amount separators', () => {
   expect(parseBankAmount('1,234.56')).toBe(1234.56);
   expect(parseBankAmount('1.234,56')).toBe(1234.56);

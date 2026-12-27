@@ -146,7 +146,7 @@ export default function ModalImportarOperacionBancaria({ userId, ownerName, card
       <div className="max-h-[92vh] w-full max-w-3xl overflow-auto rounded-2xl bg-white p-5 shadow-xl">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div><h3 className="text-xl font-semibold">Importar operaciones bancarias</h3><p className="mt-1 text-sm text-gray-600">Puedes pegar varios correos juntos. Se guardarán en el panel de <strong>{ownerName || 'este usuario'}</strong>.</p></div>
-          <CloseX onClick={onClose} />
+          <CloseX inline onClick={onClose} />
         </div>
         <div className="mb-3 flex flex-wrap gap-2">
           <button type="button" onClick={pasteClipboard} className="rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white hover:bg-indigo-700">Pegar lote del portapapeles</button>

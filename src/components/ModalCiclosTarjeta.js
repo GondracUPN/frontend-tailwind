@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import CloseX from './CloseX';
 import api from '../api';
 import { isCardRefundExpense, isCreditRefundExpense, visibleExpenseDetail } from '../utils/expenseConcepts';
 
@@ -429,9 +430,11 @@ function CardCycleDetail({ card, month, allocatedCycles, onNavigate, onBack, onR
   const cycle = entry?.cycle;
   const items = [...(entry?.items || []), ...(entry?.cashbackItems || [])]
     .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
-  const movable = items.filter((item) => item.id != null);
+  // Una deuda a cuotas solo se mueve desde la cuota 1; las demás se corren con ella.
+  const isMovable = (item) => item.id != null && !(item.cuotaNumero > 1);
+  const movable = items.filter(isMovable);
   const selected = selectedIds.length ? movable.filter((item) => selectedIds.includes(item.id))
-    : movable.length === 1 ? movable : [];
+    : items.length === 1 ? movable : [];
   const monthsWithItems = [...allocatedCycles.values()]
     .filter((item) => item.card === card && (item.items.length || item.cashbackItems.length))
     .map((item) => item.ym).sort();
@@ -449,7 +452,6 @@ function CardCycleDetail({ card, month, allocatedCycles, onNavigate, onBack, onR
   const canMove = (delta) => !saving && selected.length > 0 && selected.every((item) => (
     allocatedCycles.has(`${card}:${targetMonth(item, delta)}`)
   ));
-
   const move = async (delta) => {
     setSaving(true);
     setMessage('');
@@ -497,7 +499,7 @@ function CardCycleDetail({ card, month, allocatedCycles, onNavigate, onBack, onR
               <button type="button" disabled={saving} onClick={() => move(0)} className="rounded-lg border px-3 py-1.5 text-indigo-700 disabled:opacity-40">Restaurar según fecha</button>
             )}
           </div>
-          {movable.length > 1 && (
+          {items.length > 1 && movable.length > 0 && (
             <p className="text-xs text-gray-600">{selected.length ? `Gastos seleccionados (${selected.length})` : 'Marca los gastos que quieras mover.'}</p>
           )}
           {selected.some((item) => item.cuotaNumero || entry?.cashbackItems.includes(item)) && (
@@ -517,17 +519,20 @@ function CardCycleDetail({ card, month, allocatedCycles, onNavigate, onBack, onR
                   return (
                     <li key={item.id} className="flex items-start justify-between gap-2 px-3 py-2 text-sm">
                       <label className="flex min-w-0 items-start gap-2">
-                        {movable.length > 1 && item.id != null && (
+                        {items.length > 1 && isMovable(item) && (
                           <input type="checkbox" className="mt-1" checked={selectedIds.includes(item.id)} disabled={saving}
                             onChange={(event) => setSelectedIds((ids) => event.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id))} />
                         )}
                         <span className="min-w-0 break-words">
                           <span className="block font-medium">{detail}</span>
-                          <span className="text-xs text-gray-600">{String(item.fecha || '').slice(0, 10)}{item.cuotaNumero ? ` · Cuota ${item.cuotaNumero}/${item.cuotasMeses}` : ''}</span>
+                          <span className="text-xs text-gray-600">{String(item.fecha || '').slice(0, 10)}</span>
                           {isRefund && <span className="ml-2 text-xs font-semibold text-emerald-800">Reembolso</span>}
                         </span>
                       </label>
-                      <span className="shrink-0 font-semibold">{format(item.monto)}</span>
+                      <span className="shrink-0 text-right">
+                        <span className="block font-semibold">{format(item.cuotaNumero ? Math.sign(item.monto) * Math.abs(item.montoOriginal) : item.monto)}</span>
+                        {item.cuotaNumero && <span className="text-xs text-gray-600">{format(item.monto)} · {item.cuotaNumero}/{item.cuotasMeses}</span>}
+                      </span>
                     </li>
                   );
                 })}
@@ -671,6 +676,13 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
     },
   );
 
+  // Solo la cuota que toca en el mes elegido, no el total de cada deuda.
+  const installmentDebts = selectedRows.flatMap((row) => row.items.filter((item) => item.cuotaNumero));
+  const installmentTotal = installmentDebts.reduce((acc, item) => {
+    acc[item.moneda === 'USD' ? 'usd' : 'pen'] += Number(item.monto || 0);
+    return acc;
+  }, { pen: 0, usd: 0 });
+
   const nextMonths = useMemo(() => {
     const [year, m] = month.split('-').map(Number);
     if (!year || !m) return [];
@@ -701,7 +713,7 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
             <h3 className="text-xl font-semibold">Pagos por ciclo de facturacion</h3>
             <p className="text-sm text-gray-600">Calcula lo usado segun el periodo de compras y la fecha limite de pago.</p>
           </div>
-          <button type="button" aria-label="Cerrar pagos por ciclo" className="text-gray-500 hover:text-gray-800" onClick={onClose}>x</button>
+          <CloseX inline ariaLabel="Cerrar pagos por ciclo" onClick={onClose} />
         </div>
 
         <div className="max-h-[78vh] overflow-auto p-5 space-y-5">
@@ -716,12 +728,19 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
                 onChange={(e) => { setMonth(e.target.value); setEditingPeriod(null); }}
               />
             </label>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-sm">
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 text-sm">
               <div className="rounded-lg border bg-gray-50 px-3 py-2">
                 <div className="text-gray-500">Por pagar</div>
                 <div className="font-semibold">{fmtPen(selectedTotal.pendingPen)}</div>
                 <div className="text-xs text-gray-500">
                   {fmtUsd(selectedTotal.pendingUsdAmount)} | {fmtPen(selectedTotal.pendingPenAmount)}
+                </div>
+              </div>
+              <div role="group" aria-label="Deudas a cuotas del mes" className="rounded-lg border bg-gray-50 px-3 py-2">
+                <div className="text-gray-500">Deudas a cuotas</div>
+                <div className="font-semibold">{installmentDebts.length} · {fmtPen(installmentTotal.pen + installmentTotal.usd * TIPO_CAMBIO)}</div>
+                <div className="text-xs text-gray-500">
+                  {fmtUsd(installmentTotal.usd)} | {fmtPen(installmentTotal.pen)}
                 </div>
               </div>
               <div className="rounded-lg border bg-gray-50 px-3 py-2">

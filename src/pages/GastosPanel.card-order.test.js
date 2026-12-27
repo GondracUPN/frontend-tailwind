@@ -10,6 +10,11 @@ test('conserva en Gastos y en Pagos por ciclo el orden editado de las tarjetas',
   global.fetch = jest.fn(async () => ({ ok: true, json: async () => [] }));
   localStorage.setItem('token', 'sesion-prueba');
   localStorage.setItem('user', JSON.stringify({ id: 2, username: 'renato', role: 'user' }));
+  let serverOrder = null;
+  api.patch.mockImplementation(async (path, body) => {
+    if (path === '/cards/order') serverOrder = body.ids;
+    return body;
+  });
   api.get.mockImplementation(async (path) => path === '/cards/summary' ? [
     { id: 10, tipo: 'interbank', creditLine: 100, available: 50 },
     { id: 20, tipo: 'bbva', creditLine: 200, available: 150 },
@@ -17,7 +22,7 @@ test('conserva en Gastos y en Pagos por ciclo el orden editado de las tarjetas',
     { id: 40, tipo: 'io', creditLine: 400, available: 350 },
     { id: 50, tipo: 'saga', creditLine: 500, available: 450 },
     { id: 60, tipo: 'bcp_amex', creditLine: 600, available: 550 },
-  ] : []);
+  ].map((card) => ({ ...card, orden: serverOrder ? serverOrder.indexOf(card.id) + 1 : null })) : []);
 
   const cycleOrder = () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pagos por ciclo' }));
@@ -60,12 +65,25 @@ test('conserva en Gastos y en Pagos por ciclo el orden editado de las tarjetas',
     const balances = [350, 150, 250, 50, 450, 550].map((amount) => `Disponible: S/ ${amount.toFixed(2)}`);
     expect(cardBalances()).toEqual(balances);
     expect(cycleOrder()).toEqual(editedOrder);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/cards/order', { ids: [40, 20, 30, 10, 50, 60] }));
     unmount();
 
-    render(<GastosPanel />);
+    // Sin nada guardado en el navegador (caché borrada u otro equipo) manda el orden de la cuenta.
+    Object.keys(localStorage).filter((key) => key.startsWith('gastos')).forEach((key) => localStorage.removeItem(key));
+    const second = render(<GastosPanel />);
     await screen.findByText('Disponible: S/ 350.00');
     expect(cardBalances()).toEqual(balances);
     expect(cycleOrder()).toEqual(editedOrder);
+    second.unmount();
+
+    // Un orden que solo existía en el navegador se sube a la cuenta.
+    serverOrder = null;
+    api.patch.mockClear();
+    Object.keys(localStorage).filter((key) => key.startsWith('gastos')).forEach((key) => localStorage.removeItem(key));
+    localStorage.setItem('gastos:tarjetas-orden:2', '["60","20"]');
+    render(<GastosPanel />);
+    await waitFor(() => expect(serverOrder).toEqual([60, 20, 10, 30, 40, 50]));
+    expect(api.patch).toHaveBeenCalledTimes(1);
   } finally {
     global.fetch = fetchCards;
     document.elementFromPoint = hitTest;

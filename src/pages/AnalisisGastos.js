@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import CloseX from '../components/CloseX';
 import api from '../api';
 import { getProductos } from '../services/productosStore';
 import LoginGastos from './LoginGastos';
@@ -18,11 +19,11 @@ const isInvestmentPanelConcept = (concept, categories = {}) => {
   const n = normalizeConcept(concept);
   return isInvestmentExpenseConcept(n, categories) || n === 'pago_envios';
 };
-const displayConcepto = (c, metodoPago = '') => {
+const displayConcepto = (c) => {
   const n = normalizeConcept(c);
   if (/^inter[eé]s(?:es)?$/.test(n)) return INTEREST_LABEL;
   if (n === 'bolsa') return 'Bolsa';
-  if (n === 'inversion') return metodoPago === 'debito' ? 'Bolsa' : 'Inversion';
+  if (n === 'inversion') return 'Inversion';
   return String(c || '').replace(/_/g, ' ');
 };
 const sumValues = (obj) => Object.entries(obj).sort((a, b) => b[1] - a[1]);
@@ -263,14 +264,14 @@ export default function AnalisisGastos({ setVista }) {
   const byConceptCredito = gastosSolo
     .filter((r) => r.metodoPago === 'credito')
     .reduce((acc, r) => {
-      const key = displayConcepto(r.concepto || 'otros', r.metodoPago);
+      const key = displayConcepto(r.concepto || 'otros');
       acc[key] = (acc[key] || 0) + toPen(r);
       return acc;
     }, {});
   const byConceptDebito = gastosSolo
     .filter((r) => r.metodoPago === 'debito')
     .reduce((acc, r) => {
-      const key = displayConcepto(r.concepto || 'otros', r.metodoPago);
+      const key = displayConcepto(r.concepto || 'otros');
       acc[key] = (acc[key] || 0) + toPen(r);
       return acc;
     }, {});
@@ -294,7 +295,7 @@ export default function AnalisisGastos({ setVista }) {
   const byConceptVida = gastosSolo
     .filter((r) => isLifeExpenseConcept(r.concepto, conceptCategories))
     .reduce((acc, r) => {
-      const key = displayConcepto(r.concepto || 'otros', r.metodoPago);
+      const key = displayConcepto(r.concepto || 'otros');
       acc[key] = (acc[key] || 0) + toPen(r);
       return acc;
     }, {});
@@ -306,7 +307,7 @@ export default function AnalisisGastos({ setVista }) {
     [gastosSolo, conceptCategories],
   );
   const byConceptInvestment = investmentMovs.reduce((acc, r) => {
-    const key = displayConcepto(r.concepto || 'otros', r.metodoPago);
+    const key = displayConcepto(r.concepto || 'otros');
     acc[key] = (acc[key] || 0) + toPen(r);
     return acc;
   }, {});
@@ -448,14 +449,14 @@ export default function AnalisisGastos({ setVista }) {
   const vidaConceptRows = useMemo(() => {
     if (!vidaConceptDetail) return [];
     return gastosVidaMovs
-      .filter((r) => displayConcepto(r.concepto || 'otros', r.metodoPago) === vidaConceptDetail)
+      .filter((r) => displayConcepto(r.concepto || 'otros') === vidaConceptDetail)
       .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')) || Number(b.id || 0) - Number(a.id || 0));
   }, [gastosVidaMovs, vidaConceptDetail]);
   const vidaConceptTotal = vidaConceptRows.reduce((sum, r) => sum + toPen(r), 0);
   const investmentConceptRows = useMemo(() => {
     if (!investmentConceptDetail) return [];
     return investmentMovs
-      .filter((r) => displayConcepto(r.concepto || 'otros', r.metodoPago) === investmentConceptDetail)
+      .filter((r) => displayConcepto(r.concepto || 'otros') === investmentConceptDetail)
       .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')) || Number(b.id || 0) - Number(a.id || 0));
   }, [investmentMovs, investmentConceptDetail]);
   const investmentConceptTotal = investmentConceptRows.reduce((sum, r) => sum + toPen(r), 0);
@@ -719,7 +720,7 @@ export default function AnalisisGastos({ setVista }) {
       fecha: r.fecha || null,
       mes: String(r.fecha || '').slice(0, 7) || null,
       concepto: normalizeConcept(r.concepto),
-      conceptoLabel: displayConcepto(r.concepto || 'otros', r.metodoPago),
+      conceptoLabel: displayConcepto(r.concepto || 'otros'),
       metodoPago: r.metodoPago || null,
       tarjetaOBanco: r.tarjeta || null,
       tarjetaPago: r.tarjetaPago || null,
@@ -1219,7 +1220,7 @@ export default function AnalisisGastos({ setVista }) {
               </h3>
               <p className="mt-1 text-sm text-gray-600">Periodo {month}</p>
             </div>
-            <button type="button" onClick={() => setShowBolsaModal(false)} className="text-gray-500 hover:text-gray-800">x</button>
+            <CloseX inline onClick={() => setShowBolsaModal(false)} />
           </div>
 
           <div className="hidden">
@@ -1347,12 +1348,7 @@ export default function AnalisisGastos({ setVista }) {
     {showPie && (
       <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
         <div className="bg-white rounded-xl shadow-xl p-5 w-full max-w-5xl relative">
-          <button
-            className="absolute top-3 right-3 text-gray-500 hover:text-gray-800"
-            onClick={() => setShowPie(false)}
-          >
-            x
-          </button>
+          <CloseX onClick={() => setShowPie(false)} />
           <h3 className="text-xl font-semibold mb-2">Gastos por concepto (%)</h3>
           <p className="text-sm text-gray-600 mb-4">
             Distribucion del total gastado en el mes. Incluye montos y porcentajes por concepto.
@@ -1385,12 +1381,7 @@ export default function AnalisisGastos({ setVista }) {
     {showPieVida && (
       <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
         <div className="bg-white rounded-xl shadow-xl p-5 w-full max-w-3xl relative">
-          <button
-            className="absolute top-3 right-3 text-gray-500 hover:text-gray-800"
-            onClick={() => setShowPieVida(false)}
-          >
-            x
-          </button>
+          <CloseX onClick={() => setShowPieVida(false)} />
           <h3 className="text-xl font-semibold mb-2">Gastos de vida por concepto (%)</h3>
           <p className="text-sm text-gray-600 mb-4">
             Incluye debito y credito (sin inversion, bolsa ni envios)
@@ -1402,12 +1393,7 @@ export default function AnalisisGastos({ setVista }) {
     {vidaConceptDetail && (
       <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
         <div className="bg-white rounded-xl shadow-xl w-full max-w-3xl relative max-h-[86vh] overflow-hidden">
-          <button
-            className="absolute top-3 right-3 text-gray-500 hover:text-gray-800"
-            onClick={() => setVidaConceptDetail(null)}
-          >
-            x
-          </button>
+          <CloseX onClick={() => setVidaConceptDetail(null)} />
           <div className="border-b px-5 py-4">
             <h3 className="text-xl font-semibold capitalize">{vidaConceptDetail}</h3>
             <p className="text-sm text-gray-600">
@@ -1454,12 +1440,7 @@ export default function AnalisisGastos({ setVista }) {
     {investmentConceptDetail && (
       <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
         <div className="bg-white rounded-xl shadow-xl w-full max-w-3xl relative max-h-[86vh] overflow-hidden">
-          <button
-            className="absolute top-3 right-3 text-gray-500 hover:text-gray-800"
-            onClick={() => setInvestmentConceptDetail(null)}
-          >
-            x
-          </button>
+          <CloseX onClick={() => setInvestmentConceptDetail(null)} />
           <div className="border-b px-5 py-4">
             <h3 className="text-xl font-semibold capitalize">{investmentConceptDetail}</h3>
             <p className="text-sm text-gray-600">

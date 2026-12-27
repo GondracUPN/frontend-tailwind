@@ -1,5 +1,6 @@
 // src/pages/GastosIndex.jsx
 import React, { useEffect, useState } from 'react';
+import CloseX from '../components/CloseX';
 import GastosCrearUsuario from './GastosCrearUsuario';
 import GastosPanel from './GastosPanel';
 import { API_URL } from '../api';
@@ -151,12 +152,7 @@ export default function GastosIndex({ setVista }) {
           <div className="bg-white rounded-xl shadow-lg p-5 w-full max-w-3xl max-h-[80vh] overflow-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-xl font-semibold">Usuarios disponibles</h3>
-              <button
-                onClick={() => setShowUsersModal(false)}
-                className="px-3 py-1 rounded bg-gray-200 hover:bg-gray-300"
-              >
-                Cerrar
-              </button>
+              <CloseX inline onClick={() => setShowUsersModal(false)} />
             </div>
             {loadingUsers ? (
               <div className="text-sm text-gray-600">Cargando usuarios...</div>

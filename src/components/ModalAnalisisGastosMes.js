@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import CloseX from './CloseX';
 import { isLoanReturnConcept } from '../utils/expenseConcepts';
 
 // Modal sencillo: totales de credito y saldo debito por mes
@@ -72,13 +73,7 @@ export default function ModalAnalisisGastosMes({ rows = [], onClose, onFullAnaly
                 Analisis mas completo
               </button>
             )}
-            <button
-              onClick={onClose}
-              className="rounded-full w-10 h-10 flex items-center justify-center text-2xl font-bold text-gray-600 hover:text-gray-900 hover:bg-gray-100 border border-gray-200"
-              aria-label="Cerrar"
-            >
-              &times;
-            </button>
+            <CloseX inline onClick={onClose} />
           </div>
         </div>
 

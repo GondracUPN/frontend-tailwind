@@ -39,10 +39,19 @@ export function parseBankAmount(raw) {
   return Number.isFinite(amount) && amount > 0 ? amount : null;
 }
 
+// Tarjetas BCP conocidas por sus últimos 4 dígitos: el banco cambia el nombre
+// comercial en los correos, pero no el número. Si se renueva una, agregarla aquí.
+const BCP_CARD_BY_LAST4 = {
+  9746: 'visa_qore',
+  '0962': 'bcp_amex',
+  9984: 'bcp_visa',
+};
+
 export function cardTypeFromProduct(productName) {
   const value = fold(productName);
   if (value.includes('io de bcp') || value === 'io') return 'io';
-  if (value.includes('qore')) return 'visa_qore';
+  // El BCP nombra la Qore como "VISA SIGNATURE BCP" en sus correos.
+  if (value.includes('qore') || value.includes('visa signature')) return 'visa_qore';
   if (value.includes('sapphire')) return 'bcp_visa';
   if (value.includes('amex') || value.includes('american express')) return 'bcp_amex';
   if (value.includes('visa')) return 'bcp_visa';
@@ -199,7 +208,7 @@ export function parseBankOperation(input) {
   const paidToMatch = text.match(/Pagado\s+a\s+([^\n]+?)\s*(?:\*{2,}|X{2,})\s*(\d{4})\b/i);
   const productName = paidToMatch?.[1]?.trim() || '';
   const cardLast4 = paidToMatch?.[2] || '';
-  const cardType = cardTypeFromProduct(productName);
+  const cardType = BCP_CARD_BY_LAST4[cardLast4] || cardTypeFromProduct(productName);
   const sourceLast4 = text.match(/Desde\s+[^\n]+?\s*(?:\*{2,}|X{2,})\s*(\d{4})\b/i)?.[1] || '';
   const operationNumber = text.match(/N[uú]mero\s+de\s+operaci[oó]n\s+(\d{5,})/i)?.[1]
     || text.match(/operaci[oó]n[^\d]{0,30}(\d{5,})/i)?.[1]

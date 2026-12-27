@@ -113,7 +113,7 @@ test.each([
     render(<ModalEditarGasto gasto={gasto} onSaved={onSaved} />);
     await screen.findByRole('option', { name: 'Saga' });
     if (concepto === 'gusto') {
-      expect(screen.queryByLabelText('Número de cuotas')).not.toBeInTheDocument();
+      expect(screen.getByRole('option', { name: 'Sin cuotas' }).selected).toBe(true);
       fireEvent.change(screen.getByLabelText('Concepto'), { target: { value: 'deuda_cuotas' } });
     }
     const select = screen.getByLabelText('Número de cuotas');
@@ -129,6 +129,30 @@ test.each([
     fireEvent.change(select, { target: { value: '72' } });
     fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ concepto: 'deuda_cuotas', cuotasMeses: 72, monto: 720 })));
+  } finally {
+    global.fetch = originalFetch;
+    localStorage.removeItem('token');
+  }
+});
+
+test.each([
+  [null, '3', 3],
+  [3, '', null],
+])('una inversión a crédito conserva su concepto al cambiar cuotas de %s a "%s"', async (cuotasMeses, value, expected) => {
+  const originalFetch = global.fetch;
+  localStorage.setItem('token', 'test-token');
+  const gasto = { id: 30, concepto: 'inversion', cuotasMeses, metodoPago: 'credito', moneda: 'PEN', monto: 204.68, fecha: '2026-10-22', tarjeta: 'visa_qore' };
+  global.fetch = jest.fn(async (_url, options = {}) => ({
+    ok: true,
+    json: async () => options.method === 'PATCH' ? { ...gasto, ...JSON.parse(options.body) } : [{ type: 'visa_qore', label: 'Visa Qore' }],
+  }));
+  const onSaved = jest.fn();
+  try {
+    render(<ModalEditarGasto gasto={gasto} onSaved={onSaved} />);
+    await screen.findByRole('option', { name: 'Visa Qore' });
+    fireEvent.change(screen.getByLabelText('Número de cuotas'), { target: { value } });
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ concepto: 'inversion', cuotasMeses: expected })));
   } finally {
     global.fetch = originalFetch;
     localStorage.removeItem('token');
@@ -166,4 +190,10 @@ test.each(['prestamo_cliente', 'comida'])('edita los datos del préstamo y permi
     global.fetch = originalFetch;
     localStorage.removeItem('token');
   }
+});
+
+test('una inversión de débito no se convierte en Bolsa al editarla', () => {
+  render(<ModalEditarGasto gasto={{ id: 5, concepto: 'inversion', metodoPago: 'debito', moneda: 'PEN', monto: 1800, fecha: '2026-12-20', tarjeta: 'bcp' }}
+    onClose={jest.fn()} onSaved={jest.fn()} />);
+  expect(screen.getByRole('option', { name: 'Inversión (compra de equipos)' }).selected).toBe(true);
 });

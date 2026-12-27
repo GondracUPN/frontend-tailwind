@@ -346,6 +346,63 @@ describe('ModalCiclosTarjeta', () => {
     }
   });
 
+  it('mueve toda una deuda a cuotas comprada el 22 de octubre al ciclo en que la cobró el banco', async () => {
+    const debt = {
+      id: 9, concepto: 'inversion', notas: 'MDOPAGO*MERCADO PAGO', cuotasMeses: 3, metodoPago: 'credito',
+      moneda: 'PEN', monto: '204.68', fecha: '2026-10-22', tarjeta: 'visa_qore',
+    };
+    const other = { ...debt, id: 10, concepto: 'gusto', notas: 'Otro gasto', cuotasMeses: null, monto: '10.00' };
+    const patch = jest.spyOn(api, 'patch')
+      .mockImplementation((path, { cicloOverride }) => Promise.resolve({ ...debt, cicloOverride }));
+    const onRowUpdated = jest.fn();
+    const cuotas = (rows) => {
+      const cycles = buildAllocatedCycles({ rows, creditRows: rows, cardKeys: ['visa_qore'], selectedYear: 2026, selectedMonth: 11 });
+      return ['2026-11', '2026-12', '2027-01', '2027-02'].map((ym) => cycles.get(`visa_qore:${ym}`).totals.pen);
+    };
+    try {
+      expect(cuotas([debt])).toEqual([68.22, 68.22, 68.24, 0]);
+      const { rerender } = render(<ModalCiclosTarjeta rows={[debt, other]} onRowUpdated={onRowUpdated} />);
+      // Desde la segunda cuota no se puede mover.
+      fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-12' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Visa Qore' }));
+      expect(screen.getByText('S/ 68.22 · 2/3')).toBeInTheDocument();
+      expect(screen.getByText('S/ 204.68')).toBeInTheDocument();
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Mover al ciclo siguiente' })).toBeDisabled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Ver ciclo anterior con gastos' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: /MERCADO PAGO/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Mover al ciclo siguiente' }));
+
+      const moved = { ...debt, cicloOverride: '2026-12' };
+      await waitFor(() => expect(onRowUpdated).toHaveBeenCalledWith(moved));
+      expect(patch.mock.calls).toEqual([['/gastos/9/ciclo', { cicloOverride: '2026-12' }]]);
+      expect(cuotas([moved])).toEqual([0, 68.22, 68.22, 68.24]);
+      rerender(<ModalCiclosTarjeta rows={[moved, other]} onRowUpdated={onRowUpdated} />);
+      expect(screen.queryByText(/\d\/3$/)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Ver ciclo siguiente con gastos' }));
+      expect(screen.getByText('S/ 68.22 · 1/3')).toBeInTheDocument();
+    } finally {
+      patch.mockRestore();
+    }
+  });
+
+  it('cuenta las deudas a cuotas que se pagan en el mes elegido y suma solo su cuota', () => {
+    const credit = { metodoPago: 'credito', fecha: '2026-10-10', concepto: 'inversion' };
+    render(<ModalCiclosTarjeta rows={[
+      { ...credit, id: 1, tarjeta: 'visa_qore', moneda: 'PEN', monto: 204.68, cuotasMeses: 3 },
+      { ...credit, id: 2, tarjeta: 'bcp_visa', moneda: 'USD', monto: 100, cuotasMeses: 2 },
+      { ...credit, id: 3, tarjeta: 'visa_qore', moneda: 'PEN', monto: 50 },
+    ]} />);
+    const card = (month) => {
+      fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: month } });
+      return screen.getByRole('group', { name: 'Deudas a cuotas del mes' });
+    };
+    expect(card('2026-11')).toHaveTextContent('Deudas a cuotas2 · S/ 253.22$ 50.00 | S/ 68.22');
+    expect(card('2027-01')).toHaveTextContent('Deudas a cuotas1 · S/ 68.24$ 0.00 | S/ 68.24');
+    expect(card('2027-02')).toHaveTextContent('Deudas a cuotas0 · S/ 0.00');
+  });
+
   it('distribuye una compra en cuotas entre las facturaciones siguientes', () => {
     const rows = [{
       id: 11,

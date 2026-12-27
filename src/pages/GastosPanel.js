@@ -1,6 +1,7 @@
 import VentaResolutionModal from '../components/VentaResolutionModal';
 import useAccionEnCurso from '../hooks/useAccionEnCurso';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import CloseX from '../components/CloseX';
 import api from '../api';
 import EditarIngresoVenta from '../components/ventas/EditarIngresoVenta';
 
@@ -354,19 +355,33 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
   const cardOrderKey = `gastos:tarjetas-orden:${targetUserId ?? 'self'}`;
   const cardOrder = useMemo(() => {
     if (savedCardOrder?.key === cardOrderKey) return savedCardOrder.ids;
+    // El orden vive en la cuenta; el del navegador solo cubre lo que aún no se subió.
+    const saved = cardsSummary.filter((card) => Number.isInteger(card.orden));
+    if (saved.length) return saved.sort((a, b) => a.orden - b.orden).map((card) => String(card.id));
     try {
       const stored = JSON.parse(localStorage.getItem(cardOrderKey));
       return Array.isArray(stored) ? stored : [];
     } catch {
       return [];
     }
-  }, [cardOrderKey, savedCardOrder]);
+  }, [cardOrderKey, savedCardOrder, cardsSummary]);
   const orderedCards = useMemo(() => {
     const positions = new Map(cardOrder.map((id, index) => [id, index]));
     return [...cardsSummary].sort((a, b) =>
       (positions.get(String(a.id)) ?? cardOrder.length) - (positions.get(String(b.id)) ?? cardOrder.length),
     );
   }, [cardsSummary, cardOrder]);
+
+  // En cola, para que dos cambios seguidos se guarden en el orden en que se hicieron.
+  const cardOrderSaveRef = useRef(null);
+  const saveCardOrder = (ids) => {
+    const request = (cardOrderSaveRef.current || Promise.resolve()).then(() => api.patch('/cards/order', {
+      ids: ids.map(Number),
+      ...(isAdmin && targetUserId != null ? { userId: Number(targetUserId) } : {}),
+    }));
+    cardOrderSaveRef.current = request.catch(() => {});
+    return request;
+  };
 
   const moveCard = (id, targetId) => {
     const ids = orderedCards.map((card) => String(card.id));
@@ -377,6 +392,10 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
     [ids[from], ids[to]] = [ids[to], ids[from]];
     setSavedCardOrder({ key: cardOrderKey, ids });
     try { setStoredValue(cardOrderKey, JSON.stringify(ids)); } catch { /* Conserva el orden durante la sesión. */ }
+    saveCardOrder(ids).then(() => refreshTotals()).catch((error) => {
+      console.error('[GastosPanel] orden de tarjetas:', error);
+      setErr('No se pudo guardar el orden de las tarjetas. Vuelve a moverlas para reintentar.');
+    });
   };
   const selectedUser = useMemo(() => {
     if (String(targetUserId || '') === String(user?.id || '')) return user;
@@ -572,6 +591,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
       const nextRows = shouldLoadGastos && gData ? sortRows(Array.isArray(gData) ? gData : []) : rows;
       if (shouldLoadGastos && gData) setRows(nextRows);
       setCardsSummary(Array.isArray(cData) ? cData : []);
+      uploadLocalCardOrder(cData);
       const nextExpenseConcepts = Array.isArray(conceptsData) ? conceptsData : (readCache()?.expenseConcepts || []);
       setExpenseConcepts(nextExpenseConcepts);
       const nextConceptCategories = buildExpenseConceptCategoryMap(nextExpenseConcepts);
@@ -601,6 +621,20 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
       }
     }
   };
+  // Sube una sola vez el orden propio que antes solo guardaba este navegador.
+  const uploadLocalCardOrder = (serverCards) => {
+    if (cardOrderSaveRef.current || String(targetUserId) !== String(user?.id)) return;
+    if (!Array.isArray(serverCards) || !serverCards.length || serverCards.some((card) => card.orden !== null)) return;
+    try {
+      const stored = JSON.parse(localStorage.getItem(cardOrderKey));
+      if (!Array.isArray(stored) || !stored.length) return;
+      const ids = serverCards.map((card) => String(card.id));
+      const known = stored.map(String).filter((id) => ids.includes(id));
+      if (!known.length) return;
+      saveCardOrder([...known, ...ids.filter((id) => !known.includes(id))])
+        .catch((error) => console.error('[GastosPanel] orden de tarjetas:', error));
+    } catch { /* Un orden local dañado no debe impedir la carga. */ }
+  };
   const refreshTotals = async () => reloadAll({ includeGastos: false, useCache: false, silent: true });
   const onBillingCycleSaved = (updated) => {
     if (!updated?.id) return;
@@ -619,7 +653,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
     if (metodoPago === 'debito' && isLoanToClientConcept(n)) return 'Préstamo';
     if (n === 'devolucion_prestamo') return 'Devolución de préstamo';
     if (n === MANUAL_DEBT) return 'Deuda';
-    if (n === 'inversion') return metodoPago === 'debito' ? 'Bolsa' : 'Inversion';
+    if (n === 'inversion') return 'Inversion';
     return String(c || '').replace(/_/g,' ');
   };
   const getDebitUsdEquivalent = (g) => {
@@ -1463,13 +1497,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                 <h3 className="text-lg font-semibold text-gray-900">Planificar compra con tarjetas</h3>
                 <div className="text-sm text-gray-500">Asigna cada articulo completo a una tarjeta donde entre. No usa Interbank ni BBVA.</div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowLinePlanner(false)}
-                className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100"
-              >
-                Cerrar
-              </button>
+              <CloseX inline onClick={() => setShowLinePlanner(false)} />
             </div>
 
             <div className="max-h-[78vh] overflow-y-auto p-4">
@@ -1628,13 +1656,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
                   {compraBudget?.seller ? `Vendedor: ${compraBudget.seller}` : 'Vendedor no asociado al usuario'}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowCompraBudget(false)}
-                className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100"
-              >
-                Cerrar
-              </button>
+              <CloseX inline onClick={() => setShowCompraBudget(false)} />
             </div>
 
             <div className="p-5">

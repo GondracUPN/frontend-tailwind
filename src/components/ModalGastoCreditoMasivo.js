@@ -279,6 +279,62 @@ export const bcpCycleFromPdf = (lines) => {
   return from && to && due && from <= to && to < due ? { from, to, due } : null;
 };
 
+const INTERBANK_SECTIONS = [
+  [/^pagos realizados\b/, 'payments'],
+  [/^tus consumos\b/, 'purchases'],
+  [/^otros cobros\b/, 'fees'],
+  [/^(?:subtotal|tu estado de cuenta anterior)\b/, ''],
+];
+
+const isInterbankPdf = (lines) => {
+  const normalized = lines.map(normalizeText);
+  return normalized.some((line) => line.includes('interbank'))
+    && normalized.some((line) => /^tu estado de cuenta anterior\b/.test(line))
+    && normalized.some((line) => /^tus consumos\b/.test(line));
+};
+
+const creditCardFromPdf = (lines) => bcpCardFromPdf(lines) || (isInterbankPdf(lines) ? 'interbank' : '');
+
+export const interbankCycleFromPdf = (lines) => {
+  if (!isInterbankPdf(lines)) return null;
+  const period = lines.map((line) => normalizeText(line)
+    .match(/\bdel (\d{2})\/(\d{2})\/(\d{4}) al cierre de (\d{2})\/(\d{2})\/(\d{4})\b/)).find(Boolean);
+  const [due] = statementDates(lines, /^ultimo dia de pago\b/);
+  if (!period || !due) return null;
+  const [, fromDay, fromMonth, fromYear, toDay, toMonth, toYear] = period;
+  // Interbank repite como inicio el cierre anterior; el ciclo empieza al día siguiente.
+  const from = new Date(Date.UTC(Number(fromYear), Number(fromMonth) - 1, Number(fromDay) + 1)).toISOString().slice(0, 10);
+  const to = `${toYear}-${toMonth}-${toDay}`;
+  return from <= to && to < due ? { from, to, due } : null;
+};
+
+const interbankLinesToBulkText = (lines) => {
+  const cycle = interbankCycleFromPdf(lines);
+  if (!cycle) throw new Error('No se pudo leer el período del estado de cuenta Interbank.');
+  const [year, month] = cycle.to.split('-');
+  let section = '';
+  return lines.flatMap((line) => {
+    const heading = INTERBANK_SECTIONS.find(([pattern]) => pattern.test(normalizeText(line)));
+    if (heading) { [, section] = heading; return []; }
+    const movement = section && line.match(/^(\d{1,2})-([a-z]{3})\s+(.+?)\s+(-?[\d,]+\.\d{2})(?:\s+(-?[\d,]+\.\d{2}))?(?:\s+\[(PEN|USD)\])?$/i);
+    if (!movement) return [];
+    const [, day, monthText, description, first, second, currency] = movement;
+    const date = statementDate(day, monthText, year, Number(month));
+    if (!date || (section === 'payments' && !isRefundMovement(description))) return [];
+    const amounts = second ? [[first, 'PEN'], [second, 'USD']] : [[first, currency?.toUpperCase() || 'PEN']];
+    return amounts.flatMap(([raw, code]) => {
+      const amount = toSignedAmount(raw);
+      if (!amount) return [];
+      const name = normalizeText(description);
+      const concept = amount < 0 || isRefundMovement(description) ? 'cashback'
+        : section === 'fees' && /\binteres(?:es)?\b/.test(name) ? 'intereses'
+          : section === 'fees' && /\bdesgravamen\b/.test(name) ? 'desgravamen'
+            : classifyExpenseConcept(description);
+      return [`${concept} | ${code} | ${Math.abs(amount)} | ${date} | ${description.replace(/\s+\(\d\)$/, '').replace(/\|/g, '/')}`];
+    });
+  }).join('\n');
+};
+
 const STATEMENT_FEE = /^(intereses|gasto mensual por seguro de desgravamen)\s+([\d,.]+)(?:\s+([\d,.]+))?(?:\s+\[(pen|usd)\])?$/;
 
 const statementDate = (day, monthText, year, cycleEndMonth) => {
@@ -288,6 +344,7 @@ const statementDate = (day, monthText, year, cycleEndMonth) => {
 };
 
 export const pdfLinesToBulkText = (lines, mode = 'credito') => {
+  if (mode === 'credito' && isInterbankPdf(lines)) return interbankLinesToBulkText(lines);
   const allText = lines.join(' ');
   const [, cycleEnd] = statementDates(lines, /\bciclo de facturacion\b/);
   const [, cycleYear, cycleMonth, cycleDay] = cycleEnd?.match(/^(\d{4})-(\d{2})-(\d{2})$/) || [];
@@ -414,10 +471,16 @@ export const pdfTextItemsToLines = (textItems) => {
     ? textItems.filter((item) => ['soles', 'dolares'].includes(normalizeText(item.str)))
       .map((item) => ({ currency: normalizeText(item.str) === 'dolares' ? 'USD' : 'PEN', x: Number(item.transform?.[4] || 0) }))
     : [];
+  // Interbank titula sus columnas S/ y US$; algunos cobros solo traen una de las dos.
+  const interbankHeaders = textItems.some((item) => /^(?:tus consumos|otros cobros|pagos realizados)$/.test(normalizeText(item.str)))
+    ? textItems.filter((item) => ['s/', 'us$'].includes(normalizeText(item.str)))
+      .map((item) => ({ currency: normalizeText(item.str) === 's/' ? 'PEN' : 'USD', x: Number(item.transform?.[4] || 0) }))
+    : [];
   const sideHeaderCandidates = textItems.filter((item) => /\bcargos?\b|\bdebe\b|\babonos?\b|\bhaber\b/i.test(normalizeText(item.str)))
     .map((item) => ({ side: /abono|haber/i.test(item.str) ? 'ABONO' : 'CARGO', x: Number(item.transform?.[4] || 0) }));
   // Una mención aislada como "Cuenta de cargo" no es una columna de movimientos.
-  const sideHeaders = sideHeaderCandidates.some((item) => item.side === 'CARGO')
+  // Tampoco las notas de Interbank ("se debe a", "no haber realizado").
+  const sideHeaders = !interbankHeaders.length && sideHeaderCandidates.some((item) => item.side === 'CARGO')
     && sideHeaderCandidates.some((item) => item.side === 'ABONO')
     ? sideHeaderCandidates : [];
   const lines = [];
@@ -433,6 +496,11 @@ export const pdfTextItemsToLines = (textItems) => {
         const nearest = [...currencyHeaders].sort((a, b) => Math.abs(a.x - amountItem.x) - Math.abs(b.x - amountItem.x))[0];
         if (nearest) line += ` [${nearest.currency}]`;
       }
+    }
+    if (interbankHeaders.length && looksLikeTransaction
+      && ordered.filter((item) => /^-?[\d,]+\.\d{2}$/.test(item.text.trim())).length === 1) {
+      const nearest = [...interbankHeaders].sort((a, b) => Math.abs(a.x - amountItem.x) - Math.abs(b.x - amountItem.x))[0];
+      line += ` [${nearest.currency}]`;
     }
     if (sideHeaders.length && looksLikeTransaction) {
       if (amountItem) {
@@ -983,8 +1051,10 @@ export default function ModalGastoCreditoMasivo({ userId, existingRows = EMPTY_R
       if (request.isPdf) {
         const lines = await extractPdfTextLines(file, pdfPassword);
         if (request !== fileRequest.current) return;
-        const detectedCard = mode === 'credito' ? bcpCardFromPdf(lines) : '';
-        setPdfStatement(detectedCard ? bcpCycleFromPdf(lines) : null);
+        const detectedCard = mode === 'credito' ? creditCardFromPdf(lines) : '';
+        const cycle = detectedCard === 'interbank' ? interbankCycleFromPdf(lines) : detectedCard ? bcpCycleFromPdf(lines) : null;
+        if (detectedCard === 'interbank' && !cycle) throw new Error('No se pudo leer el período del estado de cuenta Interbank.');
+        setPdfStatement(cycle);
         setPdfCreditCard(detectedCard);
         if (detectedCard) setTarjeta('');
         setPdfLines(lines);

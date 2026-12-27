@@ -9,7 +9,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as pdfjsLib from 'pdfjs-dist/webpack';
 import { createExpenseWithDuplicateCheck } from '../utils/createExpense';
 import * as XLSX from 'xlsx';
-import ModalGastoCreditoMasivo, { bcpCycleFromPdf, compareBulkExpenses, debitPaymentBody, parseBulkRows, pdfLinesToBulkText, pdfTextItemsToLines, spreadsheetToBulkLines } from './ModalGastoCreditoMasivo';
+import ModalGastoCreditoMasivo, { bcpCycleFromPdf, compareBulkExpenses, debitPaymentBody, interbankCycleFromPdf, parseBulkRows, pdfLinesToBulkText, pdfTextItemsToLines, spreadsheetToBulkLines } from './ModalGastoCreditoMasivo';
 
 test.each([
   ['American Express', 'bcp_amex', 'BCP Amex'],
@@ -1258,4 +1258,51 @@ test('no repite en la tabla un gasto del sistema emparejado con el día anterior
   expect(comparison.matched).toBe(2);
   expect(spotifyAppearances).toHaveLength(1);
   expect(spotifyAppearances[0].matched).toBe(true);
+});
+
+test('lee el estado de cuenta Interbank con sus columnas S/ y US$', () => {
+  const row = (y, ...cells) => cells.map(([x, str]) => ({ str, transform: [1, 0, 0, 1, x, y] }));
+  const lines = [
+    ...pdfTextItemsToLines([
+      ...row(690, [148, 'de tu Tarjeta de Crédito del 26/12/2026 al cierre de 26/01/2027']),
+      ...row(543, [100, 'ÚLTIMO DÍA DE PAGO'], [267, 'PAGO DEL MES']),
+      ...row(495, [267, 'S/ 100.00']),
+      ...row(474, [95, '22/02/2027']),
+      ...row(273, [115, 'www.interbankbenefit.pe']),
+    ]),
+    ...pdfTextItemsToLines([
+      ...row(702, [51, 'TU ESTADO DE CUENTA ANTERIOR'], [488, 'S/'], [526, 'US$']),
+      ...row(693, [92, 'Debías en el estado de cuenta anterior *'], [476, '577.60'], [522, '110.18']),
+      ...row(672, [51, 'PAGOS REALIZADOS']),
+      ...row(663, [51, '21-Ene'], [92, 'PAGO TARJ WEB APP'], [476, '-568.51'], [528, '0.00']),
+      ...row(636, [51, 'SUBTOTAL'], [481, '9.09'], [526, '1.32']),
+      ...row(621, [51, 'TUS CONSUMOS']),
+      ...row(585, [51, '27-Dic'], [92, 'TIENDA UNO'], [477, '1,129.00'], [528, '0.00']),
+      ...row(576, [51, '06-Ene'], [92, 'MERCADO PAGO'], [483, '0.00'], [529, '13.15']),
+      ...row(564, [51, '07-Ene'], [92, 'TIENDA UNO'], [483, '-20.00'], [529, '0.00']),
+      ...row(444, [51, 'SUBTOTAL'], [471, '1,109.00'], [517, '13.15']),
+      ...row(420, [51, 'OTROS COBROS'], [488, 'S/'], [526, 'US$']),
+      ...row(408, [51, '26-Ene'], [92, 'INTERES COMPENSATORIO (1)'], [485, '23.18'], [533, '4.16']),
+      ...row(396, [51, '26-Ene'], [92, 'SEGURO DESGRAVAMEN'], [487, '5.20']),
+      ...row(384, [51, '26-Ene'], [92, 'INTERES MORATORIO (2)'], [531, '0.75']),
+      ...row(372, [51, 'SUBTOTAL'], [476, '28.38'], [526, '4.91']),
+      ...row(348, [50, 'Esto se debe a que el interés se calcula desde la fecha de corte.']),
+      ...row(333, [51, '(2) Interés moratorio: por no haber realizado el pago mínimo.']),
+      ...row(294, [51, 'PAGO DEL MES (Suma de subtotales)'], [471, '1,146.47'], [517, '19.38']),
+    ]),
+  ];
+  expect(interbankCycleFromPdf(lines)).toEqual({ from: '2026-12-27', to: '2027-01-26', due: '2027-02-22' });
+  const text = pdfLinesToBulkText(lines);
+  const { rows, errors } = parseBulkRows(text);
+  expect(errors).toEqual([]);
+  expect(rows.map(({ body }) => [body.fecha, body.moneda, Math.abs(body.monto), body.notas])).toEqual([
+    ['2026-12-27', 'PEN', 1129, 'TIENDA UNO'],
+    ['2027-01-06', 'USD', 13.15, 'MERCADO PAGO'],
+    ['2027-01-07', 'PEN', 20, 'TIENDA UNO'],
+    ['2027-01-26', 'PEN', 23.18, 'INTERES COMPENSATORIO'],
+    ['2027-01-26', 'USD', 4.16, 'INTERES COMPENSATORIO'],
+    ['2027-01-26', 'PEN', 5.2, 'SEGURO DESGRAVAMEN'],
+    ['2027-01-26', 'USD', 0.75, 'INTERES MORATORIO'],
+  ]);
+  expect(rows.map(({ body }) => body.concepto).slice(2)).toEqual(['cashback', 'intereses', 'intereses', 'desgravamen', 'intereses']);
 });

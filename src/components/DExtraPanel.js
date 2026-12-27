@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import CloseX from './CloseX';
 import CobroVentaForm from './CobroVentaForm';
 import { DetallePrestamo, ModalDevolucionPrestamo } from './PrestamoClienteForms';
 import ModalDeudaManual from './ModalDeudaManual';
@@ -75,7 +76,7 @@ export default function DExtraPanel({ debts, ownerUserId, onClose, onCollected, 
         <div><h2 className="text-xl font-semibold">D.Extra</h2><p className="text-sm text-slate-600">Cobros, adelantos, préstamos y deudas</p></div>
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" onClick={() => { setShowHistory(false); setCreatingDebt(true); }} className="rounded border border-emerald-300 px-3 py-1 text-emerald-800">Añadir deuda</button>
-          <button type="button" onClick={onClose} className="rounded border px-3 py-1">Cerrar</button>
+          <CloseX inline onClick={onClose} />
         </div>
       </div>
       <div role="group" aria-label="Estado de las deudas" className="mt-4 flex gap-1 rounded-xl bg-slate-100 p-1">

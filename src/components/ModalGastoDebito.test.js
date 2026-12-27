@@ -141,3 +141,14 @@ describe('Pago préstamo', () => {
     expect(onSaved).not.toHaveBeenCalled();
   });
 });
+
+test('registra una inversión en soles desde el BCP', async () => {
+  render(<ModalGastoDebito onSaved={jest.fn()} />);
+  fireEvent.change(screen.getByLabelText('Concepto'), { target: { value: 'inversion' } });
+  fireEvent.change(screen.getByLabelText(/^Monto/), { target: { value: '1800' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+  await waitFor(() => expect(createExpenseWithDuplicateCheck).toHaveBeenCalledWith(
+    expect.objectContaining({ concepto: 'inversion', metodoPago: 'debito', moneda: 'PEN', monto: 1800, tarjeta: 'bcp' }),
+    expect.any(Object),
+  ));
+});

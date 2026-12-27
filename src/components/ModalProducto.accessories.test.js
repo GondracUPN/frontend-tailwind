@@ -42,3 +42,57 @@ test('Compra Lima guarda el precio en soles sin pedir casillero ni asignar track
   })));
   expect(api.put).not.toHaveBeenCalled();
 });
+
+describe('Compra Lima retira el dinero del BCP de Gonzalo', () => {
+  const originalFetch = global.fetch;
+  const expenses = () => global.fetch.mock.calls.filter(([url]) => String(url).includes('/gastos'));
+  beforeEach(() => {
+    localStorage.setItem('user', JSON.stringify({ id: 3, username: 'claude_local', role: 'admin' }));
+    api.get.mockImplementation(async (path) => (path === '/auth/users'
+      ? [{ id: 3, username: 'claude_local', role: 'admin' }, { id: 2, username: 'Renato', role: 'user' }, { id: 1, username: 'Admin', role: 'admin' }] : []));
+    global.fetch = jest.fn(async () => ({ ok: true, status: 201, json: async () => ({ id: 90 }) }));
+  });
+  afterEach(() => { global.fetch = originalFetch; });
+  const abrir = (onSaved, onSavedBatch) => {
+    render(<ModalProducto onSaved={onSaved} onSavedBatch={onSavedBatch} onClose={jest.fn()} />);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Compra Lima' }));
+    changeSelect('Otro', 'otro');
+    changeSelect('Nuevo', 'nuevo');
+  };
+
+  test.each([['Gonzalo', true], ['ambos', true], ['Gonzalo (Jorge)', true], ['Renato', false], ['', false]])('vendedor "%s": retiro %s', async (seller, retira) => {
+    const onSaved = jest.fn();
+    abrir(onSaved);
+    fireEvent.change(field('Vendedor'), { target: { value: seller } });
+    fireEvent.change(screen.getByLabelText('Precio del producto (S/)'), { target: { value: '2500.50' } });
+    expect(Boolean(screen.queryByText(/se retirarán S\/ 2500.50 del BCP/))).toBe(retira);
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar', exact: true }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(expenses()).toHaveLength(retira ? 1 : 0);
+    if (!retira) return;
+    const [url, options] = expenses()[0];
+    expect(String(url)).toMatch(/\/gastos\?userId=1$/);
+    expect(JSON.parse(options.body)).toMatchObject({
+      concepto: 'inversion', metodoPago: 'debito', moneda: 'PEN', monto: 2500.5, tarjeta: 'bcp', productoVinculadoId: 500, notas: '500',
+    });
+  });
+
+  test('en un lote mixto solo descuenta las unidades de Gonzalo o ambos', async () => {
+    api.post.mockResolvedValue([
+      { id: 1, vendedor: 'Gonzalo', valor: { valorProducto: '33.34' } },
+      { id: 2, vendedor: 'ambos', valor: { valorProducto: '33.33' } },
+      { id: 3, vendedor: 'Renato', valor: { valorProducto: '33.33' } },
+    ]);
+    const onSavedBatch = jest.fn();
+    abrir(jest.fn(), onSavedBatch);
+    fireEvent.click(screen.getByRole('checkbox', { name: /Crear varios productos iguales/ }));
+    fireEvent.change(screen.getByLabelText('Cantidad de la distribución 1').closest('.grid').querySelector('select'), { target: { value: 'Gonzalo' } });
+    fireEvent.change(screen.getByLabelText('Precio total del lote (S/)'), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear 2 productos' }));
+    await waitFor(() => expect(onSavedBatch).toHaveBeenCalled());
+    const body = JSON.parse(expenses()[0][1].body);
+    expect(expenses()).toHaveLength(1);
+    expect(body.monto).toBe(66.67);
+    expect(body).not.toHaveProperty('productoVinculadoId');
+  });
+});

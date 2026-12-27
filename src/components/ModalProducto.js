@@ -42,6 +42,24 @@ const productSellerOwner = (seller) => {
   if (value === 'gonzalo' || value.startsWith('gonzalo (')) return 'gonzalo';
   return '';
 };
+// En una compra en Lima el dinero sale del BCP de Gonzalo si el equipo es suyo o de ambos.
+const paysFromGonzaloDebit = (seller) =>
+  productSellerOwner(seller) === 'gonzalo' || String(seller || '').trim().toLowerCase() === 'ambos';
+const findExpenseUser = async (owner) => {
+  const currentUser = JSON.parse(localStorage.getItem('user') || 'null');
+  let users = currentUser ? [currentUser] : [];
+  if (currentUser?.role === 'admin') {
+    const response = await api.get('/auth/users');
+    users = Array.isArray(response) ? response : [];
+  }
+  const byName = (name) => users.find((user) => String(user?.username || '').toLowerCase().includes(name));
+  // La lista llega sin orden: entre varios administradores, la cuenta principal es la más antigua.
+  const target = owner === 'gonzalo'
+    ? byName('gonzalo') || users.filter((user) => user?.role === 'admin').sort((a, b) => Number(a.id) - Number(b.id))[0]
+    : byName('renato');
+  if (!target?.id) throw new Error(`No se encontró el usuario ${owner}.`);
+  return target;
+};
 const productCardLabel = (type, owner) => {
   if (type === 'bcp_visa') {
     return owner === 'renato' ? 'BCP Visa (Visa Light)' : 'BCP Visa (Sapphire)';
@@ -440,21 +458,7 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
       setSellerCardsLoading(true);
       setSellerCardsError('');
       try {
-        const currentUser = JSON.parse(localStorage.getItem('user') || 'null');
-        let users = [];
-        if (currentUser?.role === 'admin') {
-          const response = await api.get('/auth/users');
-          users = Array.isArray(response) ? response : [];
-        } else if (currentUser) {
-          users = [currentUser];
-        }
-        const target = users.find((candidate) => {
-          const username = String(candidate?.username || '').toLowerCase();
-          return owner === 'gonzalo'
-            ? (username.includes('gonzalo') || candidate?.role === 'admin')
-            : username.includes('renato');
-        });
-        if (!target?.id) throw new Error(`No se encontró el usuario ${owner}.`);
+        const target = await findExpenseUser(owner);
         const response = await api.get(`/cards?userId=${encodeURIComponent(String(target.id))}`);
         const cards = Array.isArray(response) ? response : [];
         if (!alive) return;
@@ -891,12 +895,29 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
       fecha: form.valor.fechaCompra,
       tarjeta: paymentCard,
     } : null;
-    const expenseUserId = sellerExpenseUserId;
+    const debitExpense = !isEdit && compraLima && productAmount > 0 && (isBatch
+      ? requestPayload.distribucion.some((row) => paysFromGonzaloDebit(row.vendedor))
+      : paysFromGonzaloDebit(vendedorPayload));
+    const buildDebitExpense = (items) => {
+      const cents = isBatch
+        ? items.filter((item) => paysFromGonzaloDebit(item.vendedor))
+          .reduce((sum, item) => sum + Math.round(Number(item.valor?.valorProducto || 0) * 100), 0)
+        : Math.round(productAmount * 100);
+      return {
+        concepto: 'inversion', metodoPago: 'debito', moneda: 'PEN', monto: cents / 100,
+        fecha: valor.fechaCompra, tarjeta: 'bcp', clasificacionFinanciera: 'costo_inventario',
+        // Solo en compras individuales: borrar una unidad no debe borrar el retiro de todo el lote.
+        ...(isBatch ? {} : { productoVinculadoId: items[0].id }),
+      };
+    };
     const notifyProductos = (detail) => {
       try { window.dispatchEvent(new CustomEvent('productos-updated', { detail })); } catch { /* ignore */ }
     };
 
     const run = async (state) => {
+      // Antes de crear el producto: si la cuenta no se encuentra, no queda nada a medias.
+      if (debitExpense && !state.expenseUserId) state.expenseUserId = (await findExpenseUser('gonzalo')).id;
+      const expenseUserId = debitExpense ? state.expenseUserId : sellerExpenseUserId;
       if (!state.saved) {
         const res = await api[method](url, requestPayload);
         const saved = res?.data ?? res;
@@ -907,13 +928,13 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
       const savedItems = isBatch ? saved : [saved];
       const savedIds = savedItems.map((item) => item?.id).filter(Boolean);
 
-      if (expenseBody && !state.expenseDone && savedIds.length) {
+      if ((expenseBody || debitExpense) && !state.expenseDone && savedIds.length) {
         try {
-          await createExpenseWithDuplicateCheck({ ...expenseBody, notas: savedIds.map(String).join(',') }, { userId: expenseUserId });
+          await createExpenseWithDuplicateCheck({ ...(expenseBody || buildDebitExpense(savedItems)), notas: savedIds.map(String).join(',') }, { userId: expenseUserId });
           try { localStorage.removeItem(`gastos-panel-cache:${expenseUserId}`); } catch { /* ignore */ }
         } catch (expenseError) {
           if (!(expenseError instanceof ExpenseDuplicateCancelledError)) {
-            const error = new Error(`Producto guardado (#${savedIds.join(', #')}), pero falló el gasto en la tarjeta: ${expenseError?.message || expenseError}. Reintentar solo registra el gasto.`);
+            const error = new Error(`Producto guardado (#${savedIds.join(', #')}), pero falló el gasto en ${debitExpense ? 'el débito BCP' : 'la tarjeta'}: ${expenseError?.message || expenseError}. Reintentar solo registra el gasto.`);
             throw error;
           }
         }
@@ -987,6 +1008,9 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
     { value: OTHER_PEDIDO_SELLER, label: 'Otro nombre' },
   ];
   const currentSeller = String(form.vendedor || '').trim();
+  const debitPreview = !compraLima ? 0 : Number(form.valor.valorProducto || 0) * (loteActivo
+    ? distribucionLote.reduce((sum, row) => sum + (paysFromGonzaloDebit(row.vendedor) ? Number(row.cantidad) || 0 : 0), 0) / Math.max(1, Number(cantidadLote) || 1)
+    : (paysFromGonzaloDebit(form.vendedor) ? 1 : 0));
   const currentPedidoClient = pedidoClientFromSeller(currentSeller);
   const isKnownSeller = baseSellerOptions.some((opt) => opt.value === currentSeller);
   const sellerOptions = baseSellerOptions;
@@ -1424,6 +1448,9 @@ export default function ModalProducto({ producto, onClose, onSaved, onSavedBatch
                   <input type="number" min="0" step="0.01" required className="w-full rounded border p-2" value={form.valor.valorProducto}
                     onChange={(event) => onChange('valor', 'valorProducto', event.target.value)} />
                 </label>}
+                {!isEdit && debitPreview > 0 && <p className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-3 text-sm text-indigo-700">
+                  Al guardar se retirarán S/ {debitPreview.toFixed(2)} del BCP (débito) de Gonzalo como inversión.
+                </p>}
                 {!compraLima && form.tipo === 'accesorios' && <>
                   <label className="block font-medium">Costo por unidad<input aria-label="Costo por unidad" type="number" min="0" step="0.01" className="w-full rounded border p-2" value={form.valor.valorProducto === '' ? '' : Number(form.valor.valorProducto) / Math.max(1, Number(form.cantidad))} onChange={(event) => onChange('valor', 'valorProducto', Number((Number(event.target.value) * Math.max(1, Number(form.cantidad))).toFixed(2)))} /></label>
                   <label className="block font-medium">Costo total del lote<input aria-label="Costo total del lote" readOnly className="w-full rounded border bg-slate-50 p-2" value={Number(form.valor.valorProducto || 0).toFixed(2)} /></label>

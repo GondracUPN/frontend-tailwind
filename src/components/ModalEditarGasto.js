@@ -23,7 +23,6 @@ const normalizeEditConcept = (g, isCredito) => {
   }
   if (isLoanToClientConcept(concept)) return LOAN_TO_CLIENT;
   switch (normalizeDebitConcept(concept)) {
-    case 'inversion': return 'bolsa';
     case 'gusto': return 'gustos';
     case 'ingreso': return 'ingresos';
     default: return concept;
@@ -32,9 +31,8 @@ const normalizeEditConcept = (g, isCredito) => {
 
 export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConcepts = EMPTY_CONCEPTS, externalUserId }) {
   const isCredito = gasto?.metodoPago === 'credito';
-  const wasInstallmentExpense = isCredito && normalizeEditConcept(gasto, isCredito) === 'deuda_cuotas';
   const storedInstallmentCount = Number(gasto?.cuotasMeses);
-  const initialInstallmentCount = wasInstallmentExpense && Number.isSafeInteger(storedInstallmentCount) && storedInstallmentCount > 0
+  const initialInstallmentCount = isCredito && Number.isSafeInteger(storedInstallmentCount) && storedInstallmentCount > 0
     ? storedInstallmentCount : '';
   const installmentCounts = initialInstallmentCount && !INSTALLMENT_COUNTS.includes(initialInstallmentCount)
     ? [...INSTALLMENT_COUNTS, initialInstallmentCount].sort((a, b) => a - b) : INSTALLMENT_COUNTS;
@@ -84,6 +82,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
       { value: 'ingresos', label: 'Ingresos' },
       { value: 'tipocambio', label: 'Tipocambio · Cambio de dólares' },
       { value: 'itf', label: 'ITF' },
+      { value: 'inversion', label: 'Inversión (compra de equipos)' },
       { value: 'bolsa', label: 'Bolsa' },
       { value: 'retiro_agente', label: 'Retiro agente' },
       { value: 'transporte', label: 'Transporte' },
@@ -179,7 +178,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
       body.destinatario500 = isIngresoEn500 ? destinatario500 : null;
       if (concepto) body.concepto = concepto;
       if (isInstallmentExpense) body.cuotasMeses = installmentCount;
-      else if (wasInstallmentExpense) body.cuotasMeses = null;
+      else if (isCredito && (installmentCount || gasto.cuotasMeses != null)) body.cuotasMeses = installmentCount || null;
       if (isLoan) body.prestamoPersona = persona.trim();
       if (isCredito) {
         if (tarjeta) body.tarjeta = tarjeta;
@@ -232,7 +231,7 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
         {err && <div role="alert" className="mb-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">{err}</div>}
 
         <div className="mb-2 text-xs text-gray-600">
-          <div>Concepto: <b className="capitalize">{String(gasto.concepto || '').toLowerCase() === 'bolsa' || (!isCredito && String(gasto.concepto || '').toLowerCase() === 'inversion') ? 'Bolsa' : String(gasto.concepto || '').replace(/_/g,' ')}</b></div>
+          <div>Concepto: <b className="capitalize">{String(gasto.concepto || '').replace(/_/g,' ')}</b></div>
           <div>Método: <b className="capitalize">{gasto.metodoPago}</b> • Moneda: <b>{gasto.moneda}</b> • Tarjeta/Banco: <b>{gasto.tarjeta || '-'}</b></div>
         </div>
 
@@ -246,11 +245,11 @@ export default function ModalEditarGasto({ gasto, onClose, onSaved, expenseConce
             </select>
           </label>
 
-          {isInstallmentExpense && <label className="text-sm">
+          {isCredito && <label className="text-sm">
             <span className="mb-1 block text-gray-600">Número de cuotas</span>
             <select className="w-full rounded border px-3 py-2" value={installmentCount}
               onChange={(event) => setInstallmentCount(event.target.value ? Number(event.target.value) : '')}>
-              <option value="">Seleccionar</option>
+              <option value="">{isInstallmentExpense ? 'Seleccionar' : 'Sin cuotas'}</option>
               {installmentCounts.map((count) => <option key={count} value={count}>{count} cuotas</option>)}
             </select>
           </label>}

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import CloseX from '../CloseX';
 import api from '../../api';
 import AccesoriosStockVenta, { seleccionAccesoriosStock } from '../AccesoriosStockVenta';
 import { btnCls, btnPrimaryCls, Campo, Cifra, hoy, inputCls, money } from '../finanzas/ui';
@@ -148,7 +149,7 @@ export default function PanelVentaCuotas({ adelantoId, onClose, onChanged, inici
       <header className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
         <div className="min-w-0"><h2 id="venta-cuotas-title" tabIndex={-1} ref={title} className="break-words text-lg font-semibold focus-visible:ring-2">{resumen ? `${resumen.producto.nombre} · ${resumen.producto.codigo}` : 'Venta en cuotas'}</h2>
           {resumen && <p className="mt-1 text-sm text-slate-500">{resumen.producto.vendedor} · {resumen.estado === 'vendido' ? `Vendido el ${fecha(resumen.fechaVenta)}` : { reservado: 'Reservado', pagado: 'Pagado — falta cerrar', cancelado: 'Cancelado' }[resumen.estado]}</p>}
-        </div><button type="button" className={button} onClick={onClose} aria-label="Cerrar venta en cuotas">Cerrar</button>
+        </div><CloseX inline onClick={onClose} ariaLabel="Cerrar venta en cuotas" />
       </header>
       {!resumen ? <p className="py-6" aria-live="polite">{error || 'Cargando pagos…'}</p> : <>
         <div className="my-4 grid grid-cols-3 gap-2 [&_strong]:text-[13px] [&_strong]:tracking-tight sm:[&_strong]:text-lg sm:[&_strong]:tracking-normal"><Cifra label="Precio" value={money(resumen.precio)} /><Cifra label="Cobrado" value={money(resumen.cobrado)} tone="good" /><div className="[&_strong]:text-amber-800"><Cifra label="Falta" value={money(resumen.falta)} /></div></div>

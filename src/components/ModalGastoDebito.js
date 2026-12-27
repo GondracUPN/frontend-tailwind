@@ -39,6 +39,7 @@ const BASE_CONCEPTOS_DEBITO = [
   { value: 'ingresos', label: 'Ingresos' },
   { value: 'tipocambio', label: 'Tipocambio · Cambio de dólares' },
   { value: 'itf', label: 'ITF' },
+  { value: 'inversion', label: 'Inversión (compra de equipos)' },
   { value: 'bolsa', label: 'Bolsa' },
   { value: 'transporte', label: 'Transporte' },
   { value: 'pago_envios', label: 'Pago de envios' },
@@ -328,6 +329,7 @@ export default function ModalGastoDebito({
       ...(isIngresoEn500 ? { cantidad500: Number(cantidad500) } : {}),
       ...(isIngresoEn500 ? { destinatario500 } : {}),
       ...(concepto === 'pago_tarjeta' ? { tarjetaPago: tarjetaPagar } : {}),
+      ...(concepto === 'inversion' ? { clasificacionFinanciera: 'costo_inventario' } : {}),
       ...bodyExtra,
     };
 

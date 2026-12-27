@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import CloseX from './CloseX';
 import api from '../api';
 import { enqueueOperation, isLocked } from '../services/backgroundOps';
 
@@ -82,7 +83,7 @@ export default function ModalEditarVentaIngreso({ saleId, onClose, onSaved }) {
     <form onSubmit={save} role="dialog" aria-modal="true" aria-label="Editar venta e ingresos" className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
       <div className="mb-4 flex items-start justify-between gap-3">
         <div><h2 className="text-lg font-semibold text-slate-900">Editar venta e ingresos</h2><p className="text-xs text-slate-500">{details?.sku || `Venta #${saleId}`} · vínculo #{saleId}</p></div>
-        <button type="button" onClick={onClose} className="text-sm text-slate-500 hover:text-slate-900">Cerrar</button>
+        <CloseX inline onClick={onClose} />
       </div>
       {!details ? <p className="text-sm text-slate-600">Cargando venta...</p> : <div className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
