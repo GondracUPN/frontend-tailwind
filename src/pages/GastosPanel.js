@@ -1588,15 +1588,6 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
           </div>
         </div>
       )}
-      {editingGasto && (
-        <ModalEditarGasto
-          gasto={editingGasto}
-          expenseConcepts={expenseConcepts}
-          externalUserId={externalConceptUserId}
-          onClose={closeEdit}
-          onSaved={onEdited}
-        />
-      )}
       {editingSaleId && <ModalEditarVentaIngreso saleId={editingSaleId} onClose={() => setEditingSaleId(null)} onSaved={(saleId) => {
         avisarCambio({ action: 'sale-edit', ventaId: saleId });
         notifySalesChanged({ source: 'gastos', action: 'update', ventaId: saleId });
@@ -1637,6 +1628,8 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
         <ModalCiclosTarjeta
           rows={rows}
           cards={orderedCards}
+          onEditExpense={openEdit}
+          editing={Boolean(editingGasto)}
           onStatementSaved={onBillingCycleSaved}
           onRowUpdated={(updated) => {
             if (!updated?.id) return;
@@ -1644,6 +1637,15 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
             reloadAll({ includeGastos: true, useCache: false, silent: true });
           }}
           onClose={() => setShowCiclosTarjeta(false)}
+        />
+      )}
+      {editingGasto && (
+        <ModalEditarGasto
+          gasto={editingGasto}
+          expenseConcepts={expenseConcepts}
+          externalUserId={externalConceptUserId}
+          onClose={closeEdit}
+          onSaved={onEdited}
         />
       )}
       {showCompraBudget && (

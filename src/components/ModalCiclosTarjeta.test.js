@@ -45,6 +45,64 @@ describe('ModalCiclosTarjeta', () => {
     };
     const pay98 = { ...payment, id: 9, fecha: '2026-11-18', monto: '98.00' };
 
+    it('lista pagos de la tarjeta desde el día siguiente al cierre hasta el vencimiento inclusive', () => {
+      const rows = [...purchases,
+        { ...payment, id: 3, fecha: '2026-09-25', monto: '11' },
+        { ...payment, id: 4, fecha: '2026-09-26', monto: '12' },
+        { ...payment, id: 5, fecha: '2026-10-20', monto: '34', pagoObjetivo: 'USD', montoUsdAplicado: '10' },
+        { ...payment, id: 6, fecha: '2026-10-21', monto: '13' },
+        { ...payment, id: 7, fecha: '2026-10-19', monto: '14', tarjetaPago: 'io' },
+        pay98,
+      ];
+      render(<ModalCiclosTarjeta rows={rows} />);
+      fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-10' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Interbank' }));
+      expect(screen.getByRole('button', { name: 'Gastos' })).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(screen.getByRole('button', { name: 'Pagos' }));
+      expect(screen.getByText('2026-09-26 al 2026-10-20')).toBeInTheDocument();
+      expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+        '2026-09-26S/ 12.00', '2026-10-20$ 10.00Pagado con S/ 34.00',
+      ]);
+      expect(screen.queryByRole('button', { name: 'Mover al ciclo siguiente' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Ver ciclo siguiente con pagos' }));
+      expect(screen.getByText('2026-11-18')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Gastos' }));
+      expect(screen.getByText('2026-10-05')).toBeInTheDocument();
+    });
+
+    it('compara pagos y deuda por moneda al vencer, con saldo anterior y sin descontar pagos tardíos', () => {
+      jest.useFakeTimers('modern');
+      try {
+        jest.setSystemTime(new Date(2026, 11, 28));
+        const rows = [...purchases, pay98,
+          { ...credit, id: 3, fecha: '2026-11-06', moneda: 'USD', monto: '10' },
+          { ...payment, id: 4, fecha: '2026-12-01', monto: '40' },
+          { ...payment, id: 5, fecha: '2026-12-21', monto: '34', pagoObjetivo: 'USD', montoUsdAplicado: '10' },
+          { ...payment, id: 6, fecha: '2026-12-22', monto: '12' },
+        ];
+        render(<ModalCiclosTarjeta rows={rows} />);
+        fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-12' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Interbank' }));
+        expect(screen.queryByText(/Total a pagar/)).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Pagos' }));
+        expect(screen.getByText('Total a pagar: S/ 52.00')).toBeInTheDocument();
+        expect(screen.getByText('Faltaba al vencer: S/ 12.00')).toHaveClass('text-red-600');
+        expect(screen.getByText('Total a pagar: $ 10.00')).toBeInTheDocument();
+        expect(screen.getByText('Faltaba al vencer: $ 0.00')).toHaveClass('text-emerald-700');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('usa fechas editadas y muestra pagos aunque el ciclo no tenga consumos', () => {
+      const cycles = buildAllocatedCycles({
+        rows: [{ ...payment, id: 1, fecha: '2026-10-23', monto: '800' }], creditRows: [],
+        cardKeys: ['interbank'], selectedYear: 2026, selectedMonth: 10,
+        billingByCard: { interbank: { '2026-10': { from: '2026-08-27', to: '2026-09-25', due: '2026-10-23' } } },
+      });
+      expect(cycles.get('interbank:2026-10').paymentItems).toMatchObject([{ id: 1, monto: 800 }]);
+    });
+
     it('pasa al ciclo siguiente solo cuando ya venció', () => {
       const dueDay = build(new Date(2026, 10, 20, 18), [pay98]);
       expect(dueDay.get('interbank:2026-11').pendingPenAmount).toBe(2);
