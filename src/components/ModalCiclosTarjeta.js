@@ -127,6 +127,19 @@ const fmtUsd = (value) => `$ ${Number(value || 0).toFixed(2)}`;
 
 const fmtBalance = ({ pen, usd }) => [usd > 0 && fmtUsd(usd), pen > 0 && fmtPen(pen)].filter(Boolean).join(' | ');
 
+const cycleBalance = (row) => row.carriedOut || { pen: row.pendingPenAmount, usd: row.pendingUsdAmount };
+
+function PendingAmount({ balance: { pen, usd }, overdue }) {
+  return (
+    <>
+      <div className={overdue ? 'font-semibold text-red-600' : 'font-semibold'}>{fmtPen(pen + usd * TIPO_CAMBIO)}</div>
+      <div className={overdue ? 'text-xs text-red-600' : 'text-xs text-gray-500'}>
+        {fmtUsd(usd)} | {fmtPen(pen)}
+      </div>
+    </>
+  );
+}
+
 const fixedCycle = (key, year, month) => {
   const row = FIXED_CYCLES[key]?.[month - 1];
   if (!row) return null;
@@ -408,7 +421,8 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
         const pen = cycle.pendingPenAmount;
         const usd = cycle.pendingUsdAmount;
         if (pen <= 0 && usd <= 0) return;
-        next.carriedIn = { pen, usd };
+        cycle.carriedOut = { pen, usd };
+        next.carriedIn = cycle.carriedOut;
         cycle.pendingPenAmount = 0;
         cycle.pendingUsdAmount = 0;
         next.pendingPenAmount = +(next.pendingPenAmount + pen).toFixed(2);
@@ -676,9 +690,10 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
       acc.paidPenAmount += row.paidPenAmount || 0;
       acc.paidUsdAmount += row.paidUsdAmount || 0;
       acc.paidPen += row.paidPen || 0;
-      acc.pendingPenAmount += row.pendingPenAmount || 0;
-      acc.pendingUsdAmount += row.pendingUsdAmount || 0;
-      acc.pendingPen += row.pendingPen || 0;
+      const balance = cycleBalance(row);
+      acc.pending.pen += balance.pen;
+      acc.pending.usd += balance.usd;
+      if (row.carriedOut) acc.overdue = true;
       return acc;
     },
     {
@@ -690,9 +705,8 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
       paidPenAmount: 0,
       paidUsdAmount: 0,
       paidPen: 0,
-      pendingPenAmount: 0,
-      pendingUsdAmount: 0,
-      pendingPen: 0,
+      pending: { pen: 0, usd: 0 },
+      overdue: false,
     },
   );
 
@@ -751,10 +765,7 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 text-sm">
               <div className="rounded-lg border bg-gray-50 px-3 py-2">
                 <div className="text-gray-500">Por pagar</div>
-                <div className="font-semibold">{fmtPen(selectedTotal.pendingPen)}</div>
-                <div className="text-xs text-gray-500">
-                  {fmtUsd(selectedTotal.pendingUsdAmount)} | {fmtPen(selectedTotal.pendingPenAmount)}
-                </div>
+                <PendingAmount balance={selectedTotal.pending} overdue={selectedTotal.overdue} />
               </div>
               <div role="group" aria-label="Deudas a cuotas del mes" className="rounded-lg border bg-gray-50 px-3 py-2">
                 <div className="text-gray-500">Deudas a cuotas</div>
@@ -845,10 +856,7 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
                         </div>
                       </td>
                       <td className="p-2 text-right">
-                        <div className="font-semibold">{fmtPen(row.pendingPen)}</div>
-                        <div className="text-xs text-gray-500">
-                          {fmtUsd(row.pendingUsdAmount)} | {fmtPen(row.pendingPenAmount)}
-                        </div>
+                        <PendingAmount balance={cycleBalance(row)} overdue={row.carriedOut} />
                         {row.carriedIn && <div className="text-xs text-amber-700">Saldo anterior: {fmtBalance(row.carriedIn)}</div>}
                       </td>
                       <td className="p-2 text-right">{row.items.length + (row.cashbackItems?.length || 0)}</td>

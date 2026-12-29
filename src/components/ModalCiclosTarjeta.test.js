@@ -55,9 +55,29 @@ describe('ModalCiclosTarjeta', () => {
       expect(after.get('interbank:2026-12')).toMatchObject({ pendingPen: 52, usedPen: 50, carriedIn: { pen: 2, usd: 0 } });
     });
 
+    it('marca en rojo el importe vencido y conserva el saldo anterior en el siguiente mes', () => {
+      jest.useFakeTimers('modern');
+      try {
+        jest.setSystemTime(new Date(2026, 10, 21));
+        const dollars = { ...credit, id: 3, fecha: '2026-10-05', moneda: 'USD', monto: '10.00' };
+        render(<ModalCiclosTarjeta rows={[...purchases, pay98, dollars]} />);
+        fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-11' } });
+        const cardRow = () => within(screen.getByRole('button', { name: 'Interbank' }).closest('tr'));
+        expect(within(screen.getByText('Por pagar', { selector: 'div' }).parentElement).getByText('S/ 39.00')).toHaveClass('text-red-600');
+        expect(cardRow().getByText('S/ 39.00')).toHaveClass('text-red-600');
+        expect(cardRow().getByText('$ 10.00 | S/ 2.00')).toHaveClass('text-red-600');
+        expect(screen.queryByText(/Pendiente trasladado/)).toBeNull();
+        fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-12' } });
+        expect(cardRow().getByText('S/ 89.00')).not.toHaveClass('text-red-600');
+        expect(cardRow().getByText('Saldo anterior: $ 10.00 | S/ 2.00')).toBeInTheDocument();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('se acumula por moneda hasta el primer ciclo que no ha vencido', () => {
       const cycles = build(new Date(2026, 11, 27), [pay98, { ...credit, id: 3, fecha: '2026-11-06', moneda: 'USD', monto: '10.00' }]);
-      expect(cycles.get('interbank:2026-12').pendingPen).toBe(0);
+      expect(cycles.get('interbank:2026-12')).toMatchObject({ pendingPen: 0, carriedOut: { pen: 52, usd: 10 } });
       expect(cycles.get('interbank:2027-01')).toMatchObject({ pendingPenAmount: 52, pendingUsdAmount: 10, carriedIn: { pen: 52, usd: 10 } });
       expect(cycles.get('interbank:2027-02').pendingPen).toBe(0);
     });
@@ -67,6 +87,7 @@ describe('ModalCiclosTarjeta', () => {
       ['2026-11', '2026-12', '2027-01'].forEach((ym) => {
         expect(cycles.get(`interbank:${ym}`).pendingPen).toBe(0);
         expect(cycles.get(`interbank:${ym}`).carriedIn).toBeUndefined();
+        expect(cycles.get(`interbank:${ym}`).carriedOut).toBeUndefined();
       });
     });
   });
