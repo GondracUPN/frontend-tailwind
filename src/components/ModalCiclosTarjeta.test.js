@@ -64,10 +64,32 @@ describe('ModalCiclosTarjeta', () => {
         '2026-09-26S/ 12.00', '2026-10-20$ 10.00Pagado con S/ 34.00',
       ]);
       expect(screen.queryByRole('button', { name: 'Mover al ciclo siguiente' })).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Ver ciclo siguiente con pagos' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Ver ciclo siguiente' }));
       expect(screen.getByText('2026-11-18')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Gastos' }));
       expect(screen.getByText('2026-10-05')).toBeInTheDocument();
+    });
+
+    it('recorre meses sin pagos entre los extremos de Gastos solo en la vista de Pagos', () => {
+      const january = { ...credit, id: 3, fecha: '2026-12-05', monto: '50' };
+      render(<ModalCiclosTarjeta rows={[purchases[0], pay98, january]} />);
+      fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-11' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Interbank' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Pagos' }));
+      const arrow = (direction) => screen.getByRole('button', { name: 'Ver ciclo ' + direction });
+      expect(arrow('anterior')).toBeDisabled();
+      fireEvent.click(arrow('siguiente'));
+      expect(screen.getByText('Pago de Diciembre 2026')).toBeInTheDocument();
+      expect(screen.getByText('No hay pagos en este periodo.')).toBeInTheDocument();
+      fireEvent.click(arrow('siguiente'));
+      expect(screen.getByText('Pago de Enero 2027')).toBeInTheDocument();
+      expect(arrow('siguiente')).toBeDisabled();
+      fireEvent.click(arrow('anterior'));
+      expect(screen.getByText('Pago de Diciembre 2026')).toBeInTheDocument();
+      fireEvent.click(arrow('anterior'));
+      fireEvent.click(screen.getByRole('button', { name: 'Gastos' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Ver ciclo siguiente con gastos' }));
+      expect(screen.getByText('Pago de Enero 2027')).toBeInTheDocument();
     });
 
     it('compara pagos y deuda por moneda al vencer, con saldo anterior y sin descontar pagos tardíos', () => {
@@ -86,12 +108,51 @@ describe('ModalCiclosTarjeta', () => {
         expect(screen.queryByText(/Total a pagar/)).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'Pagos' }));
         expect(screen.getByText('Total a pagar: S/ 52.00')).toBeInTheDocument();
-        expect(screen.getByText('Faltaba al vencer: S/ 12.00')).toHaveClass('text-red-600');
+        expect(screen.getByText('Faltaba al vencer: S/ 12.00')).toBeInTheDocument();
+        expect(screen.getByText('Por pagar: S/ 0.00')).toHaveClass('text-emerald-700');
+        expect(screen.getByText('2026-12-22')).toBeInTheDocument();
         expect(screen.getByText('Total a pagar: $ 10.00')).toBeInTheDocument();
         expect(screen.getByText('Faltaba al vencer: $ 0.00')).toHaveClass('text-emerald-700');
       } finally {
         jest.useRealTimers();
       }
+    });
+
+    it('actualiza Pagos abierto al registrar, editar o quitar un abono fuera del periodo', () => {
+      const late = { ...payment, id: 10, fecha: '2026-11-23', monto: '2.00' };
+      const panel = (extra) => <ModalCiclosTarjeta rows={[...purchases, pay98, ...extra]} />;
+      const { rerender } = render(panel([]));
+      fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-11' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Interbank' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Pagos' }));
+      expect(screen.getAllByRole('listitem')).toHaveLength(1);
+      rerender(panel([late]));
+      expect(screen.getAllByRole('listitem')).toHaveLength(2);
+      expect(screen.getByText('Después del vencimiento')).toBeInTheDocument();
+      expect(screen.getByText('S/ 100.00')).toBeInTheDocument();
+      expect(screen.getByText('Por pagar: S/ 0.00')).toBeInTheDocument();
+      rerender(panel([{ ...late, monto: '1.00' }]));
+      expect(screen.getByText('Por pagar: S/ 1.00')).toBeInTheDocument();
+      rerender(panel([]));
+      expect(screen.queryByText('2026-11-23')).toBeNull();
+    });
+
+    it('muestra solo la parte anticipada aplicada al siguiente ciclo sin descontarla dos veces', () => {
+      const advance = { ...payment, id: 10, fecha: '2026-11-19', monto: '22.00' };
+      render(<ModalCiclosTarjeta rows={[...purchases, pay98, advance]} />);
+      fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-12' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Interbank' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Pagos' }));
+      expect(screen.getByText('Anticipado')).toBeInTheDocument();
+      expect(screen.getByText('Del pago de S/ 22.00')).toBeInTheDocument();
+      expect(screen.getByText('Total a pagar: S/ 50.00')).toBeInTheDocument();
+      expect(screen.getByText(/: S\/ 30.00$/)).toBeInTheDocument();
+    });
+
+    it('incluye la deuda anterior al repartir un pago tardío sin repetir el abono en el mismo ciclo', () => {
+      const cycles = build(new Date(2026, 11, 27), [pay98, { ...payment, id: 10, fecha: '2026-12-26', monto: '60' }]);
+      expect(cycles.get('interbank:2026-11').paymentItems).toMatchObject([{ monto: 98 }, { monto: 2, timing: 'late' }]);
+      expect(cycles.get('interbank:2026-12').paymentItems).toMatchObject([{ monto: 52, timing: 'late' }]);
     });
 
     it('usa fechas editadas y muestra pagos aunque el ciclo no tenga consumos', () => {

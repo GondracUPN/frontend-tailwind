@@ -234,6 +234,15 @@ const getPaymentAllocation = (g) => {
 const isCardPayment = (g) =>
   g?.metodoPago === 'debito' && String(g?.concepto || '').trim().toLowerCase() === 'pago_tarjeta';
 
+const paymentDetail = ({ row, currency, amount }, applied, timing) => {
+  const partial = applied < +amount.toFixed(2);
+  const source = row.moneda === 'USD' ? fmtUsd : fmtPen;
+  return {
+    id: row.id, fecha: row.fecha, moneda: currency, monto: applied, timing, partial,
+    original: partial || row.moneda !== currency ? source(row.monto) : null,
+  };
+};
+
 const monthIndex = (year, month) => year * 12 + month;
 const monthsBetween = (from, to) => {
   const out = [];
@@ -391,18 +400,26 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
       billedCents.PEN += Math.round(entry.totals.pen * 100);
       billedCents.USD += Math.round(entry.totals.usd * 100);
       const balance = { ...billedCents };
+      const coveredCents = { PEN: 0, USD: 0 };
       entry.paymentItems = [];
-      for (const { date, refund, row, currency, amount } of payments) {
-        if (date > entry.cycle.due) break;
+      for (const payment of payments) {
+        const { date, refund, currency, amount } = payment;
         const cents = Math.round(amount * 100);
+        if (date > entry.cycle.due) {
+          // La deuda al vencer incluye saldos anteriores. Mostrar solo la parte que la cubre.
+          const outstanding = balance[currency] - coveredCents[currency];
+          if (outstanding <= 0) continue;
+          const applied = Math.min(outstanding, cents);
+          if (!refund) entry.paymentItems.push(paymentDetail(payment, applied / 100, 'late'));
+          coveredCents[currency] += applied;
+          continue;
+        }
         if (date < start || refund) {
           balance[currency] -= cents;
           continue;
         }
-        entry.paymentItems.push({
-          id: row.id, fecha: row.fecha, moneda: currency, monto: cents / 100,
-          original: row.moneda !== currency ? (row.moneda === 'USD' ? fmtUsd : fmtPen)(row.monto) : null,
-        });
+        entry.paymentItems.push(paymentDetail(payment, cents / 100, 'period'));
+        coveredCents[currency] += cents;
       }
       entry.amountDue = { PEN: Math.max(0, balance.PEN) / 100, USD: Math.max(0, balance.USD) / 100 };
     });
@@ -419,7 +436,12 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
         if (payment.refund) {
           cycle.refunds[currency] += applied;
           cycle.cashbackItems.push({ ...payment.row, monto: -applied });
-        } else cycle[paidKey] = +(cycle[paidKey] + applied).toFixed(2);
+        } else {
+          cycle[paidKey] = +(cycle[paidKey] + applied).toFixed(2);
+          if (payment.date <= cycleDisplayEnd(cycle.cycle)) {
+            cycle.paymentItems.push(paymentDetail(payment, +applied.toFixed(2), 'early'));
+          }
+        }
         cycle[pendingKey] = +(cycle[pendingKey] - applied).toFixed(2);
         remaining = +(remaining - applied).toFixed(2);
       }
@@ -454,6 +476,7 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
     }
 
     cycles.forEach((cycle) => {
+      cycle.paymentItems.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
       const paidPen = cycle.paidPenAmount + cycle.paidUsdAmount * TIPO_CAMBIO;
       const pendingPen = cycle.pendingPenAmount + cycle.pendingUsdAmount * TIPO_CAMBIO;
       allByKey.set(`${card}:${cycle.ym}`, {
@@ -495,20 +518,28 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
   const movable = items.filter(isMovable);
   const selected = selectedIds.length ? movable.filter((item) => selectedIds.includes(item.id))
     : items.length === 1 ? movable : [];
-  const monthsWithItems = [...allocatedCycles.values()]
-    .filter((item) => item.card === card && (showPayments ? item.paymentItems.length : item.items.length || item.cashbackItems.length))
+  const cardCycles = [...allocatedCycles.values()].filter((item) => item.card === card);
+  const expenseMonths = cardCycles.filter((item) => item.items.length || item.cashbackItems.length)
     .map((item) => item.ym).sort();
-  const previous = monthsWithItems.filter((ym) => ym < month).pop();
-  const next = monthsWithItems.find((ym) => ym > month);
+  const months = showPayments
+    ? cardCycles.map((item) => item.ym)
+      .filter((ym) => ym >= expenseMonths[0] && ym <= expenseMonths[expenseMonths.length - 1]).sort()
+    : expenseMonths;
+  const previous = months.filter((ym) => ym < month).pop();
+  const next = months.find((ym) => ym > month);
   const currencies = [
     { code: 'PEN', name: 'Soles', format: fmtPen },
     { code: 'USD', name: 'Dólares', format: fmtUsd },
   ].map((currency) => {
     const group = items.filter((item) => (item.moneda === 'USD' ? 'USD' : 'PEN') === currency.code);
     const total = group.reduce((sum, item) => sum + Number(item.monto || 0), 0);
-    const due = entry?.amountDue?.[currency.code] || 0;
+    const sumTiming = (timing) => group.reduce((sum, item) => item.timing === timing ? sum + item.monto : sum, 0);
+    // Los anticipos ya se descontaron al calcular el saldo al cierre.
+    const due = (entry?.amountDue?.[currency.code] || 0) + sumTiming('early');
+    const late = sumTiming('late');
+    const atDue = Math.max(0, +(due - total + late).toFixed(2));
     const remaining = Math.max(0, +(due - total).toFixed(2));
-    return { ...currency, group, total, due, remaining };
+    return { ...currency, group, total, due, remaining, late, atDue };
   });
 
   const targetMonth = (item, delta) => shiftCycleMonth(item.primerCiclo || month, delta);
@@ -543,8 +574,8 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
               <p className="text-sm text-gray-600">{cycle ? `${ymd(start)} al ${ymd(end)}` : 'Sin ciclo configurado'}</p>
             </div>
             <div className="flex gap-2">
-              <button type="button" aria-label={`Ver ciclo anterior con ${view.toLowerCase()}`} disabled={saving || !previous} onClick={() => onNavigate(previous)} className="rounded-lg border px-3 py-2 disabled:opacity-40">←</button>
-              <button type="button" aria-label={`Ver ciclo siguiente con ${view.toLowerCase()}`} disabled={saving || !next} onClick={() => onNavigate(next)} className="rounded-lg border px-3 py-2 disabled:opacity-40">→</button>
+              <button type="button" aria-label={showPayments ? 'Ver ciclo anterior' : 'Ver ciclo anterior con gastos'} disabled={saving || !previous} onClick={() => onNavigate(previous)} className="rounded-lg border px-3 py-2 disabled:opacity-40">←</button>
+              <button type="button" aria-label={showPayments ? 'Ver ciclo siguiente' : 'Ver ciclo siguiente con gastos'} disabled={saving || !next} onClick={() => onNavigate(next)} className="rounded-lg border px-3 py-2 disabled:opacity-40">→</button>
             </div>
           </div>
           <div role="group" aria-label="Detalle del ciclo" className="flex gap-1 rounded-lg bg-gray-100 p-1 text-sm font-medium">
@@ -557,15 +588,16 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
             ))}
           </div>
           <div className="grid grid-cols-2 gap-2">
-            {currencies.map(({ code, name, format, total, due, remaining }) => (
+            {currencies.map(({ code, name, format, total, due, remaining, late, atDue }) => (
               <div key={code} className="rounded-lg border bg-gray-50 px-3 py-2">
                 <div className="text-sm text-gray-600">{showPayments ? 'Pagado' : 'Total'} en {name.toLowerCase()}</div>
                 <div className="text-lg font-semibold">{format(total)}</div>
                 {showPayments && cycle && (
                   <div className="mt-1 border-t pt-1 text-sm">
                     <div className="text-gray-600">Total a pagar: {format(due)}</div>
+                    {pastDue && late > 0 && <div className="text-gray-600">Faltaba al vencer: {format(atDue)}</div>}
                     <div className={remaining ? 'font-semibold text-red-600' : 'font-semibold text-emerald-700'}>
-                      {pastDue ? 'Faltaba al vencer' : 'Por pagar'}: {format(remaining)}
+                      {pastDue && !late ? 'Faltaba al vencer' : 'Por pagar'}: {format(remaining)}
                     </div>
                   </div>
                 )}
@@ -599,9 +631,14 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
                   if (showPayments) return (
                     <li key={item.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
                       <span>{String(item.fecha).slice(0, 10)}</span>
+                      {item.timing !== 'period' && (
+                        <span className="mr-auto text-xs text-indigo-700">
+                          {item.timing === 'early' ? 'Anticipado' : 'Después del vencimiento'}
+                        </span>
+                      )}
                       <span className="text-right">
                         <span className="block font-semibold">{format(item.monto)}</span>
-                        {item.original && <span className="text-xs text-gray-600">Pagado con {item.original}</span>}
+                        {item.original && <span className="text-xs text-gray-600">{item.partial ? 'Del pago de' : 'Pagado con'} {item.original}</span>}
                       </span>
                     </li>
                   );
