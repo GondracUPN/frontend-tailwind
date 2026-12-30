@@ -249,11 +249,16 @@ const getPaymentAllocation = (g) => {
 const isCardPayment = (g) =>
   g?.metodoPago === 'debito' && String(g?.concepto || '').trim().toLowerCase() === 'pago_tarjeta';
 
-const paymentDetail = ({ row, currency, amount }, applied, timing) => {
+const paymentDetail = ({ row, currency, amount }, applied, timing, month) => {
+  const manual = row.ajustePago?.tipos?.[month];
+  const moved = row.ajustePago?.ciclo === month;
   const partial = applied < +amount.toFixed(2);
   const source = row.moneda === 'USD' ? fmtUsd : fmtPen;
   return {
     id: row.id, fecha: row.fecha, moneda: currency, monto: applied, timing, partial,
+    adjusted: !!manual || moved,
+    deductedAtClose: timing === 'early' && !moved,
+    advance: timing !== 'late' && (manual ? manual === 'anticipado' : timing === 'early'),
     original: partial || row.moneda !== currency ? source(row.monto) : null,
   };
 };
@@ -395,6 +400,7 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
           date: parseYmd(g.fecha) || makeDate(1900, 1, 1),
           ...allocation,
           refund,
+          target: !refund && g.ajustePago?.ciclo,
           row: g,
         };
       })
@@ -413,12 +419,23 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
       for (const payment of payments) {
         const { date, refund, currency, amount } = payment;
         const cents = Math.round(amount * 100);
+        if (payment.target) {
+          if (payment.target > entry.ym) continue;
+          if (payment.target < entry.ym) {
+            balance[currency] -= cents;
+            continue;
+          }
+          const timing = date > entry.cycle.due ? 'late' : date < start ? 'early' : 'period';
+          entry.paymentItems.push(paymentDetail(payment, cents / 100, timing, entry.ym));
+          coveredCents[currency] += cents;
+          continue;
+        }
         if (date > entry.cycle.due) {
           // La deuda al vencer incluye saldos anteriores. Mostrar solo la parte que la cubre.
           const outstanding = balance[currency] - coveredCents[currency];
           if (outstanding <= 0) continue;
           const applied = Math.min(outstanding, cents);
-          if (!refund) entry.paymentItems.push(paymentDetail(payment, applied / 100, 'late'));
+          if (!refund) entry.paymentItems.push(paymentDetail(payment, applied / 100, 'late', entry.ym));
           coveredCents[currency] += applied;
           continue;
         }
@@ -426,7 +443,7 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
           balance[currency] -= cents;
           continue;
         }
-        entry.paymentItems.push(paymentDetail(payment, cents / 100, 'period'));
+        entry.paymentItems.push(paymentDetail(payment, cents / 100, 'period', entry.ym));
         coveredCents[currency] += cents;
       }
       entry.amountDue = { PEN: Math.max(0, balance.PEN) / 100, USD: Math.max(0, balance.USD) / 100 };
@@ -437,6 +454,14 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
       const pendingKey = payment.currency === 'USD' ? 'pendingUsdAmount' : 'pendingPenAmount';
       const paidKey = payment.currency === 'USD' ? 'paidUsdAmount' : 'paidPenAmount';
       const currency = payment.currency === 'USD' ? 'usd' : 'pen';
+      if (payment.target) {
+        const target = cycles.find(cycle => cycle.ym === payment.target);
+        if (target) {
+          target[paidKey] = +(target[paidKey] + remaining).toFixed(2);
+          target[pendingKey] = +(target[pendingKey] - remaining).toFixed(2);
+          return;
+        }
+      }
       for (const cycle of cycles) {
         if (remaining <= 0) break;
         if (cycle[pendingKey] <= 0) continue;
@@ -446,8 +471,8 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
           cycle.cashbackItems.push({ ...payment.row, monto: -applied });
         } else {
           cycle[paidKey] = +(cycle[paidKey] + applied).toFixed(2);
-          if (payment.date <= cycleDisplayEnd(cycle.cycle)) {
-            cycle.paymentItems.push(paymentDetail(payment, +applied.toFixed(2), 'early'));
+          if (!payment.target && payment.date <= cycleDisplayEnd(cycle.cycle)) {
+            cycle.paymentItems.push(paymentDetail(payment, +applied.toFixed(2), 'early', cycle.ym));
           }
         }
         cycle[pendingKey] = +(cycle[pendingKey] - applied).toFixed(2);
@@ -465,23 +490,25 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
       }
     });
 
-    // Lo vencido sin pagar pasa al ciclo siguiente, y sigue pasando hasta uno que aún no vence.
-    if (today) {
-      const startOfToday = makeDate(today.getFullYear(), today.getMonth() + 1, today.getDate());
-      cycles.forEach((cycle, index) => {
-        const next = cycles[index + 1];
-        if (!next || cycle.cycle.due >= startOfToday) return;
-        const pen = cycle.pendingPenAmount;
-        const usd = cycle.pendingUsdAmount;
-        if (pen <= 0 && usd <= 0) return;
+    // El excedente manual se aplica una sola vez. La deuda solo pasa al vencer.
+    const startOfToday = today && makeDate(today.getFullYear(), today.getMonth() + 1, today.getDate());
+    cycles.forEach((cycle, index) => {
+      const next = cycles[index + 1];
+      const expired = next && startOfToday && cycle.cycle.due < startOfToday;
+      const transfer = (key) => {
+        const value = cycle[key];
+        if (!expired && value >= 0) return 0;
+        cycle[key] = 0;
+        if (next) next[key] = +(next[key] + value).toFixed(2);
+        return Math.max(0, value);
+      };
+      const pen = transfer('pendingPenAmount');
+      const usd = transfer('pendingUsdAmount');
+      if (pen || usd) {
         cycle.carriedOut = { pen, usd };
         next.carriedIn = cycle.carriedOut;
-        cycle.pendingPenAmount = 0;
-        cycle.pendingUsdAmount = 0;
-        next.pendingPenAmount = +(next.pendingPenAmount + pen).toFixed(2);
-        next.pendingUsdAmount = +(next.pendingUsdAmount + usd).toFixed(2);
-      });
-    }
+      }
+    });
 
     cycles.forEach((cycle) => {
       cycle.paymentItems.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
@@ -524,7 +551,7 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
   // Una deuda a cuotas solo se mueve desde la cuota 1; las demás se corren con ella.
   const isMovable = (item) => item.id != null && !(item.cuotaNumero > 1);
   const movable = items.filter(isMovable);
-  const selected = items.length > 1 ? movable.filter((item) => selectedIds.includes(item.id))
+  const selected = showPayments || items.length > 1 ? movable.filter((item) => selectedIds.includes(item.id))
     : items.length === 1 ? movable : [];
   const cardCycles = [...allocatedCycles.values()].filter((item) => item.card === card);
   const expenseMonths = cardCycles.filter((item) => item.items.length || item.cashbackItems.length)
@@ -543,8 +570,10 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
     const total = group.reduce((sum, item) => sum + Number(item.monto || 0), 0);
     const sumTiming = (timing) => group.reduce((sum, item) => item.timing === timing ? sum + item.monto : sum, 0);
     // Los anticipos ya se descontaron al calcular el saldo al cierre.
-    const afterAdvances = entry?.amountDue?.[currency.code] || 0;
-    const due = afterAdvances + sumTiming('early');
+    const due = group.reduce((sum, item) => item.deductedAtClose ? sum + item.monto : sum,
+      entry?.amountDue?.[currency.code] || 0);
+    const advances = group.reduce((sum, item) => item.advance ? sum + item.monto : sum, 0);
+    const afterAdvances = Math.max(0, +(due - advances).toFixed(2));
     const late = sumTiming('late');
     const atDue = Math.max(0, +(due - total + late).toFixed(2));
     const remaining = Math.max(0, +(due - total).toFixed(2));
@@ -565,6 +594,22 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
     } finally {
       setSaving(false);
     }
+  };
+  const adjustPayments = async (accion, ciclo = month) => {
+    setSaving(true);
+    setMessage('');
+    const changes = selected.filter(item => accion !== 'restaurar' || item.adjusted);
+    const results = await Promise.allSettled(changes.map(async item =>
+      api.patch(`/gastos/${item.id}/ajuste-pago`, { accion, ciclo })));
+    const failed = [];
+    results.forEach((result, i) => {
+      if (result.status === 'fulfilled') onRowUpdated?.(result.value);
+      else failed.push(changes[i].id);
+    });
+    setSelectedIds(failed);
+    setMessage(failed.length ? 'No se pudieron guardar los pagos seleccionados. Vuelve a intentarlo.' :
+      accion === 'mover' ? `Pagos movidos a ${monthLabel(ciclo)}.` : 'Pagos actualizados.');
+    setSaving(false);
   };
   const canMove = (delta) => !saving && selected.length > 0 && selected.every((item) => (
     allocatedCycles.has(`${card}:${targetMonth(item, delta)}`)
@@ -604,7 +649,7 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
           <div role="group" aria-label="Detalle del ciclo" className="flex gap-1 rounded-lg bg-gray-100 p-1 text-sm font-medium">
             {['Gastos', 'Pagos'].map((label) => (
               <button key={label} type="button" disabled={saving} aria-pressed={view === label}
-                onClick={() => onViewChange(label === 'Pagos')}
+                onClick={() => { setSelectedIds([]); setMessage(''); onViewChange(label === 'Pagos'); }}
                 className={`flex-1 rounded-md py-2 ${view === label ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-600'}`}>
                 {label}
               </button>
@@ -648,8 +693,29 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
           {selected.some((item) => item.cuotaNumero || entry?.cashbackItems.includes(item)) && (
             <p className="text-xs text-gray-600">Se moverá el movimiento completo, incluidas sus cuotas o el cashback aplicado en otros ciclos.</p>
           )}
-          {(saving || message) && <p role="status" className="text-sm text-gray-700">{saving ? 'Guardando cambios…' : message}</p>}
           </>}
+          {showPayments && movable.length > 0 && <>
+            <div className="flex flex-wrap gap-2 text-sm">
+              {[
+                ['Mover al ciclo anterior', 'mover', previous],
+                ['Mover al ciclo siguiente', 'mover', next],
+                ['Marcar como anticipado', 'anticipado', month],
+                ['Marcar como normal', 'normal', month],
+                ['Restaurar según fecha', 'restaurar', month],
+              ].map(([label, action, target]) => {
+                if (action === 'restaurar' && !selected.some(item => item.adjusted)) return null;
+                const locked = action !== 'mover' && action !== 'restaurar' && selected.some(item => item.timing === 'late');
+                return <button key={label} type="button" disabled={saving || !target || !selected.length || locked}
+                  onClick={() => adjustPayments(action, target)}
+                  className="rounded-lg border px-3 py-1.5 text-indigo-700 disabled:opacity-40">{label}</button>;
+              })}
+            </div>
+            <p className="text-xs text-gray-600">{selected.length ? `Pagos seleccionados (${selected.length})` : 'Marca los pagos que quieras mover o clasificar.'}
+              {selected.some(item => item.partial) && ' Al mover se traslada el pago completo.'}
+              {selected.some(item => item.timing === 'late') && ' Los pagos posteriores al vencimiento conservan su fecha real.'}
+            </p>
+          </>}
+          {(saving || message) && <p role="status" className="text-sm text-gray-700">{saving ? 'Guardando cambios…' : message}</p>}
         </header>
         <div className="min-h-24 space-y-4 overflow-y-auto p-4 sm:p-5">
           {items.length === 0 && <p className="text-sm text-gray-600">{showPayments ? 'No hay pagos en este periodo.' : 'No hay gastos en este ciclo.'}</p>}
@@ -660,10 +726,15 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
                 {group.map((item) => {
                   if (showPayments) return (
                     <li key={item.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
-                      <span>{String(item.fecha).slice(0, 10)}</span>
-                      {item.timing !== 'period' && (
+                      <label className="flex items-center gap-2">
+                        {isMovable(item) && <input type="checkbox" disabled={saving} checked={selectedIds.includes(item.id)}
+                          aria-label={`Pago ${item.fecha} ${format(item.monto)}`}
+                          onChange={(event) => setSelectedIds((ids) => event.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id))} />}
+                        <span>{String(item.fecha).slice(0, 10)}</span>
+                      </label>
+                      {(item.advance || item.timing === 'late') && (
                         <span className="mr-auto text-xs text-indigo-700">
-                          {item.timing === 'early' ? 'Anticipado' : 'Después del vencimiento'}
+                          {item.timing === 'late' ? 'Después del vencimiento' : 'Anticipado'}
                         </span>
                       )}
                       <span className="text-right">

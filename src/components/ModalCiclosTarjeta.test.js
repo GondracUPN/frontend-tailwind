@@ -45,6 +45,49 @@ describe('ModalCiclosTarjeta', () => {
     };
     const pay98 = { ...payment, id: 9, fecha: '2026-11-18', monto: '98.00' };
 
+    it('reclasifica los cuatro adelantos de Amex sin cambiar el total ni duplicar pagos', async () => {
+      const card = 'bcp_amex';
+      const cards = [{ tipo: card, billingCycles: { '2026-09': { from: '2026-07-24', to: '2026-08-23', due: '2026-09-21' } } }];
+      const rows = [{ ...credit, tarjeta: card, id: 100, fecha: '2026-08-10', moneda: 'USD', monto: 14177.63 },
+        ...[1, 1500, 600, 1300, 700, 700].map((monto, i) => ({ ...payment, id: i + 1, tarjetaPago: card,
+          moneda: 'USD', pagoObjetivo: 'USD', monto, fecha: '2026-08-' + [19, 20, 22, 23, 23, 23][i] }))];
+      const patch = jest.spyOn(api, 'patch').mockImplementation((path, { accion, ciclo }) =>
+        Promise.resolve({ ...rows[Number(path.split('/')[2])], ajustePago: { tipos: { [ciclo]: accion } } }));
+      const update = row => { rows[row.id] = row; };
+      const panel = () => <ModalCiclosTarjeta cards={cards} rows={[...rows]} onRowUpdated={update} />;
+      try {
+        const { rerender } = render(panel());
+        fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-09' } });
+        fireEvent.click(screen.getByRole('button', { name: 'BCP Amex' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Pagos' }));
+        expect(screen.getByText('Total − adelanto: $ 9376.63')).toBeInTheDocument();
+        screen.getAllByRole('checkbox').slice(2).forEach(box => fireEvent.click(box));
+        fireEvent.click(screen.getByRole('button', { name: 'Marcar como normal' }));
+        await screen.findByText('Pagos actualizados.');
+        expect(patch).toHaveBeenCalledTimes(4);
+        rerender(panel());
+        expect(screen.getByText('Total − adelanto: $ 12676.63')).toBeInTheDocument();
+        expect(screen.getByText('Total a pagar: $ 14177.63')).toBeInTheDocument();
+        expect(screen.getAllByText('Anticipado')).toHaveLength(2);
+        expect(screen.queryByText('Normal')).not.toBeInTheDocument();
+        fireEvent.click(screen.getAllByRole('checkbox')[2]);
+        expect(screen.getByRole('button', { name: 'Restaurar según fecha' })).toBeEnabled();
+      } finally {
+        patch.mockRestore();
+      }
+    });
+
+    it('mueve un pago completo y conserva la fecha original', () => {
+      const cycles = build(null, [{ ...pay98, ajustePago: { ciclo: '2026-12' } }]);
+      expect(cycles.get('interbank:2026-11')).toMatchObject({ paidPenAmount: 0, paymentItems: [] });
+      expect(cycles.get('interbank:2026-12').paidPenAmount).toBe(98);
+      const expired = build(new Date(2026, 11, 1), [{ ...pay98, ajustePago: { ciclo: '2026-12' } }]);
+      expect(expired.get('interbank:2026-12').pendingPenAmount).toBe(52);
+      expect(cycles.get('interbank:2026-12').paymentItems).toMatchObject([
+        { id: 9, monto: 98, fecha: '2026-11-18', advance: true },
+      ]);
+    });
+
     it('lista pagos de la tarjeta desde el día siguiente al cierre hasta el vencimiento inclusive', () => {
       const rows = [...purchases,
         { ...payment, id: 3, fecha: '2026-09-25', monto: '11' },
@@ -63,7 +106,7 @@ describe('ModalCiclosTarjeta', () => {
       expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
         '2026-09-26S/ 12.00', '2026-10-20$ 10.00Pagado con S/ 34.00',
       ]);
-      expect(screen.queryByRole('button', { name: 'Mover al ciclo siguiente' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Mover al ciclo siguiente' })).toBeDisabled();
       fireEvent.click(screen.getByRole('button', { name: 'Ver ciclo siguiente' }));
       expect(screen.getByText('2026-11-18')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Gastos' }));
