@@ -177,7 +177,7 @@ export default function VentaRapidaModal({ onClose, onSaved, ventaRelacionadaId 
               <div>Ingreso<strong className="block text-sm text-slate-900">{money(resumen.ingreso)}</strong></div>
               <div>Costo<strong className="block text-sm text-slate-900">{resumen.costo == null ? 'Pendiente' : money(resumen.costo)}</strong></div>
               <div>Ganancia bruta<strong className="block text-sm text-slate-900">{resumen.ganancia == null ? 'Pendiente' : money(resumen.ganancia)}</strong></div>
-              <div>Margen<strong className="block text-sm text-slate-900">{resumen.margen == null ? '—' : `${resumen.margen.toFixed(1)}%`}</strong></div>
+              <div>Margen<strong className="block text-sm text-slate-900">{resumen.costo === 0 ? <span title="Gratis" aria-label="Gratis">G</span> : resumen.margen == null ? '—' : `${resumen.margen.toFixed(1)}%`}</strong></div>
             </div>
             {resumen.costo == null && <p className="text-xs text-amber-800">Hay accesorios sin costo: la venta se guarda con utilidad pendiente de calcular (no se asume costo cero).</p>}
 

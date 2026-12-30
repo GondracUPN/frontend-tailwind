@@ -161,6 +161,17 @@ test('confirma la venta si se pierde la respuesta del guardado', async () => {
   expect(onClose).toHaveBeenCalled();
 });
 
+test('identifica una venta sin costo como gratis y distingue el costo pendiente', () => {
+  const venta = { id: 15, productoId: 7, precioVenta: 800, ganancia: 800, porcentajeGanancia: 0, fechaVenta: '2026-12-30' };
+  const panel = (props) => <ModalVenta producto={{ id: 7, valor: { valorProducto: 0 } }} venta={{ ...venta, ...props }} />;
+  const { rerender } = render(panel({}));
+  expect(screen.getByTitle('Gratis')).toHaveTextContent('G');
+  rerender(panel({ costoPendiente: true }));
+  expect(screen.queryByTitle('Gratis')).toBeNull();
+  rerender(panel({ ganancia: 0 }));
+  expect(screen.getByText('0.000%')).toBeInTheDocument();
+});
+
 test('delega la sincronización del ingreso al endpoint de edición de venta', async () => {
   localStorage.setItem('user', JSON.stringify({ id: 1, username: 'gonzalo', role: 'admin' }));
   localStorage.setItem('token', 'gastos-token');

@@ -611,6 +611,9 @@ export default function ModalVenta({
 
   const fmtMoney = (n) =>
     Number.isFinite(n) ? Number(n).toFixed(2) : '--';
+  const costoVenta = venta?.costoVendido ?? (venta?.precioVenta != null && venta?.ganancia != null
+    ? Number(venta.precioVenta) - Number(venta.ganancia) : null);
+  const gratis = <span title="Gratis" aria-label="Gratis">G</span>;
   const fmtPct = (n) =>
     Number.isFinite(n) ? `${Number(n).toFixed(2)}%` : '--';
   const fmtTc = (n) =>
@@ -682,7 +685,7 @@ export default function ModalVenta({
             <input id="venta-ganancia-gonzalo" type="number" step="0.01" className="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" value={gananciaEditada?.quien === 'gonzalo' ? gananciaEditada.texto : fmtMoney(splitG.ganancia)} onChange={(e) => onGananciaChange('gonzalo', e.target.value)} />
           </div>}
           <div className="text-xs text-gray-600">
-            Costo: S/ {splitG ? fmtMoney(splitG.costo) : '--'} | {!venta && <>Ganancia: S/ {splitG ? fmtMoney(splitG.ganancia) : '--'} | </>}%: {splitG ? fmtPct(splitG.porcentaje) : '--'}
+            Costo: S/ {splitG ? fmtMoney(splitG.costo) : '--'} | {!venta && <>Ganancia: S/ {splitG ? fmtMoney(splitG.ganancia) : '--'} | </>}%: {splitG ? (splitG.costo === 0 ? gratis : fmtPct(splitG.porcentaje)) : '--'}
           </div>
         </div>
         <div className="p-3 space-y-2">
@@ -702,7 +705,7 @@ export default function ModalVenta({
             <input id="venta-ganancia-renato" type="number" step="0.01" className="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" value={gananciaEditada?.quien === 'renato' ? gananciaEditada.texto : fmtMoney(splitR.ganancia)} onChange={(e) => onGananciaChange('renato', e.target.value)} />
           </div>}
           <div className="text-xs text-gray-600">
-            Costo: S/ {splitR ? fmtMoney(splitR.costo) : '--'} | {!venta && <>Ganancia: S/ {splitR ? fmtMoney(splitR.ganancia) : '--'} | </>}%: {splitR ? fmtPct(splitR.porcentaje) : '--'}
+            Costo: S/ {splitR ? fmtMoney(splitR.costo) : '--'} | {!venta && <>Ganancia: S/ {splitR ? fmtMoney(splitR.ganancia) : '--'} | </>}%: {splitR ? (splitR.costo === 0 ? gratis : fmtPct(splitR.porcentaje)) : '--'}
           </div>
         </div>
         {venta && splitG && splitR && <div className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs text-gray-600">
@@ -898,7 +901,7 @@ export default function ModalVenta({
                 {quotation.loading ? <p>Cotizando…</p> : quotation.error ? <p role="alert">{quotation.error}</p> : <>
                   <p>Costo total: S/ {fmtMoney(quotation.quote?.costoTotal)}</p>
                   <p>Ganancia bruta: S/ {fmtMoney(quotation.quote?.gananciaBruta)}</p>
-                  <p>Margen sobre venta: {fmtPct(quotation.quote?.margenSobreVenta)}</p>
+                  <p>Margen sobre venta: {quotation.quote?.costoTotal === 0 && !quotation.quote.costoPendiente ? gratis : fmtPct(quotation.quote?.margenSobreVenta)}</p>
                 </>}
                 {minimum != null && <p>Precio mínimo: S/ {Number(minimum).toFixed(2)} por unidad</p>}
                 {minimum != null && form.precioVenta !== '' && Number(form.precioVenta) / Number(form.cantidad || 1) < Number(minimum) && <p role="alert" className="text-amber-800">El precio por unidad está por debajo del precio mínimo.</p>}
@@ -961,7 +964,7 @@ export default function ModalVenta({
                     {requiresExchangeRate && <div className="text-sm text-gray-700">Tipo de cambio: {fmtTc(tcG)}</div>}
                     <div className="text-xs text-gray-600">Venta: S/ {fmtMoney(splitG?.venta ?? mitadVentaSoles)}</div>
                     <div className="text-xs text-gray-600">
-                      Costo: S/ {splitG ? fmtMoney(splitG.costo) : '--'} | Ganancia: S/ {splitG ? fmtMoney(splitG.ganancia) : '--'} | %: {splitG ? fmtPct(splitG.porcentaje) : '--'}
+                      Costo: S/ {splitG ? fmtMoney(splitG.costo) : '--'} | Ganancia: S/ {splitG ? fmtMoney(splitG.ganancia) : '--'} | %: {splitG ? (splitG.costo === 0 ? gratis : fmtPct(splitG.porcentaje)) : '--'}
                     </div>
                   </div>
                   <div className="p-3 space-y-1">
@@ -969,7 +972,7 @@ export default function ModalVenta({
                     {requiresExchangeRate && <div className="text-sm text-gray-700">Tipo de cambio: {fmtTc(tcR)}</div>}
                     <div className="text-xs text-gray-600">Venta: S/ {fmtMoney(splitR?.venta ?? mitadVentaSoles)}</div>
                     <div className="text-xs text-gray-600">
-                      Costo: S/ {splitR ? fmtMoney(splitR.costo) : '--'} | Ganancia: S/ {splitR ? fmtMoney(splitR.ganancia) : '--'} | %: {splitR ? fmtPct(splitR.porcentaje) : '--'}
+                      Costo: S/ {splitR ? fmtMoney(splitR.costo) : '--'} | Ganancia: S/ {splitR ? fmtMoney(splitR.ganancia) : '--'} | %: {splitR ? (splitR.costo === 0 ? gratis : fmtPct(splitR.porcentaje)) : '--'}
                     </div>
                   </div>
                 </div>
@@ -986,7 +989,7 @@ export default function ModalVenta({
                 </div>
                 <div>
                   <span className="font-medium">% Ganancia: </span>
-                  <span className="text-gray-700">{venta.costoPendiente ? 'Pendiente' : `${Number(venta.porcentajeGanancia).toFixed(3)}%`}</span>
+                  <span className="text-gray-700">{venta.costoPendiente ? 'Pendiente' : costoVenta != null && Number(costoVenta) === 0 ? gratis : `${Number(venta.porcentajeGanancia).toFixed(3)}%`}</span>
                 </div>
                 <div>
                   <span className="font-medium">Ganancia comercial (S/): </span>
