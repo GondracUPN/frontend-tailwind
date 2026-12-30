@@ -181,6 +181,33 @@ test('guarda el número de cuotas elegido en cada deuda de una importación de c
   }
 });
 
+test('separa intereses y seguro de iO por moneda con la fecha del último consumo', () => {
+  const lines = [
+    'sobre tu Tarjeta de Crédito iO del 26/07/2026 hasta el 25/08/2026',
+    'Consumos directos (Sin cuotas)',
+    '21-AGO MICROSOFT 32.99 [PEN]',
+    '19-AGO G2A.COM 5.67 [USD]',
+    'Abonos',
+    '22-AGO PAGO DE TARJETA iO - BANCA MÓVIL 478.33 [USD]',
+    'Resumen de movimientos',
+    'Ciclo de facturación: 26/07/2026 al 25/08/2026',
+    '+ INTERÉS COMPENSATORIO 133.46 23.77',
+    '+ INTERÉS MORATORIO 0.01 0.00',
+    '+ SEGURO DE DESGRAVAMEN 9.25 0.00',
+    '= PAGO TOTAL DEL MES 324.59 29.45',
+  ];
+  const { rows, errors } = parseBulkRows(pdfLinesToBulkText(lines));
+  expect(errors).toEqual([]);
+  expect(rows).toHaveLength(6);
+  expect(rows.slice(2).map(({ body }) => body)).toMatchObject([
+    { concepto: 'intereses', moneda: 'PEN', monto: 133.46, notas: 'INTERÉS COMPENSATORIO', fecha: '2026-08-21' },
+    { concepto: 'intereses', moneda: 'USD', monto: 23.77, notas: 'INTERÉS COMPENSATORIO', fecha: '2026-08-21' },
+    { concepto: 'intereses', moneda: 'PEN', monto: 0.01, notas: 'INTERÉS MORATORIO', fecha: '2026-08-21' },
+    { concepto: 'desgravamen', moneda: 'PEN', monto: 9.25, notas: 'SEGURO DE DESGRAVAMEN', fecha: '2026-08-21' },
+  ]);
+  expect(pdfLinesToBulkText(lines, 'debito')).not.toMatch(/intereses|desgravamen/i);
+});
+
 test('el ciclo de enero conserva las compras de diciembre en el año anterior', () => {
   const text = pdfLinesToBulkText([
     'Ciclo de Facturación 23/12/26 al 22/01/27',
