@@ -360,7 +360,7 @@ describe('ModalCiclosTarjeta', () => {
         tarjeta: 'bcp_visa',
       },
       {
-        id: 3,
+        id: 3, notas: 'DEVOLUCIÓN DE COMPRA',
         concepto: 'cashback',
         metodoPago: 'credito',
         moneda: 'USD',
@@ -395,7 +395,7 @@ describe('ModalCiclosTarjeta', () => {
     expect(previousCycle.pendingUsdAmount).toBe(100);
   });
 
-  it('mantiene las devoluciones de IO como abono a la deuda pendiente', () => {
+  it('muestra el cashback de IO como pago a la deuda pendiente', () => {
     const rows = [
       {
         id: 1,
@@ -428,9 +428,9 @@ describe('ModalCiclosTarjeta', () => {
     const dateCycle = cycles.get('io:2026-04');
 
     expect(previousCycle.totals.usd).toBe(100);
-    expect(previousCycle.paidUsdAmount).toBe(0);
-    expect(previousCycle.refunds.usd).toBe(30);
-    expect(previousCycle.cashbackItems).toMatchObject([{ id: 2, monto: -30 }]);
+    expect(previousCycle.paidUsdAmount).toBe(30);
+    expect(previousCycle.refunds.usd).toBe(0);
+    expect(previousCycle.paymentItems).toMatchObject([{ id: 2, monto: 30, cashback: true }]);
     expect(previousCycle.pendingUsdAmount).toBe(70);
     expect(dateCycle.totals.usd).toBe(0);
     expect(dateCycle.items).toHaveLength(0);
@@ -445,8 +445,8 @@ describe('ModalCiclosTarjeta', () => {
     ];
     const cycles = buildAllocatedCycles({ rows, creditRows: rows, cardKeys: ['io'], selectedYear: 2026, selectedMonth: 5 });
     expect(cycles.get('io:2026-04').totals.usd).toBe(100);
-    expect(cycles.get('io:2026-05').totals.usd).toBe(50);
-    expect(cycles.get('io:2026-05').items.some((row) => row.id === cashback.id)).toBe(true);
+    expect(cycles.get('io:2026-05')).toMatchObject({ totals: { usd: 80 }, paidUsdAmount: 30 });
+    expect(cycles.get('io:2026-05').paymentItems).toMatchObject([{ id: cashback.id, monto: 30 }]);
   });
 
   it('descuenta un cashback BCP en el mes de pago elegido', () => {
@@ -457,7 +457,7 @@ describe('ModalCiclosTarjeta', () => {
     ];
     const cycles = buildAllocatedCycles({ rows, creditRows: rows, cardKeys: ['bcp_visa'], selectedYear: 2026, selectedMonth: 5 });
     expect(cycles.get('bcp_visa:2026-04').totals.pen).toBe(100);
-    expect(cycles.get('bcp_visa:2026-05').totals.pen).toBe(50);
+    expect(cycles.get('bcp_visa:2026-05')).toMatchObject({ totals: { pen: 80 }, paidPenAmount: 30, pendingPenAmount: 50 });
   });
 
   it('muestra en julio las compras entre el cierre de Amex y el inicio editado sin duplicar ni cambiar asignaciones', () => {
@@ -532,7 +532,7 @@ describe('ModalCiclosTarjeta', () => {
     const rows = [
       { ...credit, id: 1, concepto: 'Gasto en soles', fecha: '2026-08-05', moneda: 'PEN', monto: 55 },
       { ...credit, id: 2, concepto: 'Gasto en dólares', fecha: '2026-08-07', moneda: 'USD', monto: 40 },
-      { ...credit, id: 3, concepto: 'cashback', fecha: '2026-08-15', moneda: 'USD', monto: -10 },
+      { ...credit, id: 3, concepto: 'cashback', notas: 'Reembolso', fecha: '2026-08-15', moneda: 'USD', monto: -10 },
       { ...credit, id: 4, concepto: 'Gasto anterior', fecha: '2026-06-10', moneda: 'PEN', monto: 70 },
       { ...credit, id: 5, concepto: 'Otra tarjeta', fecha: '2026-09-07', moneda: 'USD', monto: 90, tarjeta: 'bcp_amex' },
     ];

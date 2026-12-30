@@ -249,17 +249,18 @@ const getPaymentAllocation = (g) => {
 const isCardPayment = (g) =>
   g?.metodoPago === 'debito' && String(g?.concepto || '').trim().toLowerCase() === 'pago_tarjeta';
 
-const paymentDetail = ({ row, currency, amount }, applied, timing, month) => {
+const paymentDetail = ({ row, currency, amount, cashback }, applied, timing, month) => {
   const manual = row.ajustePago?.tipos?.[month];
-  const moved = row.ajustePago?.ciclo === month;
+  const moved = (row.ajustePago?.ciclo || (cashback && row.cicloOverride)) === month;
   const partial = applied < +amount.toFixed(2);
   const source = row.moneda === 'USD' ? fmtUsd : fmtPen;
   return {
     id: row.id, fecha: row.fecha, moneda: currency, monto: applied, timing, partial,
+    cashback,
     adjusted: !!manual || moved,
     deductedAtClose: timing === 'early' && !moved,
     advance: timing !== 'late' && (manual ? manual === 'anticipado' : timing === 'early'),
-    original: partial || row.moneda !== currency ? source(row.monto) : null,
+    original: partial || row.moneda !== currency ? source(Math.abs(row.monto)) : null,
   };
 };
 
@@ -306,8 +307,8 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
   const allByKey = new Map();
   cardKeys.forEach((card) => {
     const configurations = billingByCard[card] || {};
-    const isAutomaticIoCashback = (row) => cardCycleKey(card) === 'io' && isCreditRefundExpense(row)
-      && !isCardRefundExpense(row) && !row.cicloOverride;
+    const isCashback = row => isCreditRefundExpense(row) && !isCardRefundExpense(row)
+      && !/devoluci[oó]n|reembols|refund/i.test(row.notas || '');
     const cycles = months
       .map(({ year, month }) => {
         const ym = `${year}-${pad(month)}`;
@@ -322,7 +323,6 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
           cycle,
           manualPeriod: Boolean(config),
           items: [],
-          cashbackItems: [],
           totals: { pen: 0, usd: 0, totalPen: 0 },
           charges: { pen: 0, usd: 0 },
           refunds: { pen: 0, usd: 0 },
@@ -340,7 +340,7 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
 
     creditRows
       .filter((g) => normalizeCard(g.tarjeta) === normalizeCard(card))
-      .filter((g) => !isAutomaticIoCashback(g))
+      .filter((g) => !isCashback(g))
       .forEach((g) => {
         const purchaseDate = parseYmd(g.fecha);
         const { index: baseCycleIndex, outsidePeriod } = resolvePurchaseCycle(cycles, purchaseDate, g.cicloOverride);
@@ -389,18 +389,18 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
     const payments = rows
       .filter((g) => (
         (isCardPayment(g) && normalizeCard(g.tarjetaPago) === normalizeCard(card))
-        || (isAutomaticIoCashback(g) && normalizeCard(g.tarjeta) === normalizeCard(card))
+        || (isCashback(g) && normalizeCard(g.tarjeta) === normalizeCard(card))
       ))
       .map((g) => {
-        const refund = isAutomaticIoCashback(g);
-        const allocation = refund
+        const cashback = isCashback(g);
+        const allocation = cashback
           ? { currency: g.moneda, amount: Math.abs(Number(g.monto)) }
           : getPaymentAllocation(g);
         return {
           date: parseYmd(g.fecha) || makeDate(1900, 1, 1),
           ...allocation,
-          refund,
-          target: !refund && g.ajustePago?.ciclo,
+          cashback,
+          target: g.ajustePago?.ciclo || (cashback && g.cicloOverride),
           row: g,
         };
       })
@@ -417,7 +417,7 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
       const coveredCents = { PEN: 0, USD: 0 };
       entry.paymentItems = [];
       for (const payment of payments) {
-        const { date, refund, currency, amount } = payment;
+        const { date, currency, amount } = payment;
         const cents = Math.round(amount * 100);
         if (payment.target) {
           if (payment.target > entry.ym) continue;
@@ -435,11 +435,11 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
           const outstanding = balance[currency] - coveredCents[currency];
           if (outstanding <= 0) continue;
           const applied = Math.min(outstanding, cents);
-          if (!refund) entry.paymentItems.push(paymentDetail(payment, applied / 100, 'late', entry.ym));
+          entry.paymentItems.push(paymentDetail(payment, applied / 100, 'late', entry.ym));
           coveredCents[currency] += applied;
           continue;
         }
-        if (date < start || refund) {
+        if (date < start) {
           balance[currency] -= cents;
           continue;
         }
@@ -453,7 +453,6 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
       let remaining = payment.amount;
       const pendingKey = payment.currency === 'USD' ? 'pendingUsdAmount' : 'pendingPenAmount';
       const paidKey = payment.currency === 'USD' ? 'paidUsdAmount' : 'paidPenAmount';
-      const currency = payment.currency === 'USD' ? 'usd' : 'pen';
       if (payment.target) {
         const target = cycles.find(cycle => cycle.ym === payment.target);
         if (target) {
@@ -466,27 +465,12 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
         if (remaining <= 0) break;
         if (cycle[pendingKey] <= 0) continue;
         const applied = Math.min(cycle[pendingKey], remaining);
-        if (payment.refund) {
-          cycle.refunds[currency] += applied;
-          cycle.cashbackItems.push({ ...payment.row, monto: -applied });
-        } else {
-          cycle[paidKey] = +(cycle[paidKey] + applied).toFixed(2);
-          if (!payment.target && payment.date <= cycleDisplayEnd(cycle.cycle)) {
-            cycle.paymentItems.push(paymentDetail(payment, +applied.toFixed(2), 'early', cycle.ym));
-          }
+        cycle[paidKey] = +(cycle[paidKey] + applied).toFixed(2);
+        if (!payment.target && payment.date <= cycleDisplayEnd(cycle.cycle)) {
+          cycle.paymentItems.push(paymentDetail(payment, +applied.toFixed(2), 'early', cycle.ym));
         }
         cycle[pendingKey] = +(cycle[pendingKey] - applied).toFixed(2);
         remaining = +(remaining - applied).toFixed(2);
-      }
-      if (payment.refund && remaining > 0) {
-        const { index, outsidePeriod } = resolvePurchaseCycle(cycles, parseYmd(payment.row.fecha));
-        const cycle = cycles[index];
-        if (cycle) {
-          cycle.refunds[currency] += remaining;
-          const applied = cycle.cashbackItems.find((item) => item.id === payment.row.id);
-          if (applied) applied.monto -= remaining;
-          else cycle.cashbackItems.push({ ...payment.row, monto: -remaining, outsidePeriod });
-        }
       }
     });
 
@@ -546,7 +530,7 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
   const start = cycle && (showPayments ? addDays(cycleDisplayEnd(cycle), 1) : cycle.start);
   const end = cycle && (showPayments ? cycle.due : cycleDisplayEnd(cycle));
   const pastDue = cycle && new Date() >= addDays(cycle.due, 1);
-  const items = showPayments ? (entry?.paymentItems || []) : [...(entry?.items || []), ...(entry?.cashbackItems || [])]
+  const items = showPayments ? (entry?.paymentItems || []) : [...(entry?.items || [])]
     .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
   // Una deuda a cuotas solo se mueve desde la cuota 1; las demás se corren con ella.
   const isMovable = (item) => item.id != null && !(item.cuotaNumero > 1);
@@ -554,7 +538,7 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
   const selected = showPayments || items.length > 1 ? movable.filter((item) => selectedIds.includes(item.id))
     : items.length === 1 ? movable : [];
   const cardCycles = [...allocatedCycles.values()].filter((item) => item.card === card);
-  const expenseMonths = cardCycles.filter((item) => item.items.length || item.cashbackItems.length)
+  const expenseMonths = cardCycles.filter((item) => item.items.length || item.paymentItems.some(payment => payment.cashback))
     .map((item) => item.ym).sort();
   const months = showPayments
     ? cardCycles.map((item) => item.ym)
@@ -690,8 +674,8 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
           {items.length > 1 && movable.length > 0 && (
             <p className="text-xs text-gray-600">{selected.length ? `Gastos seleccionados (${selected.length})` : 'Marca los gastos que quieras mover.'}</p>
           )}
-          {selected.some((item) => item.cuotaNumero || entry?.cashbackItems.includes(item)) && (
-            <p className="text-xs text-gray-600">Se moverá el movimiento completo, incluidas sus cuotas o el cashback aplicado en otros ciclos.</p>
+          {selected.some((item) => item.cuotaNumero) && (
+            <p className="text-xs text-gray-600">Se moverá el movimiento completo, incluidas sus cuotas.</p>
           )}
           </>}
           {showPayments && movable.length > 0 && <>
@@ -732,6 +716,7 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
                           onChange={(event) => setSelectedIds((ids) => event.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id))} />}
                         <span>{String(item.fecha).slice(0, 10)}</span>
                       </label>
+                      {item.cashback && <span className="text-xs font-medium text-emerald-700">Cashback</span>}
                       {(item.advance || item.timing === 'late') && (
                         <span className="mr-auto text-xs text-indigo-700">
                           {item.timing === 'late' ? 'Después del vencimiento' : 'Anticipado'}
@@ -1051,7 +1036,7 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
                       </td>
                       <td className="p-2">
                         <div>{row.cycle ? `${ymd(row.cycle.start)} al ${ymd(cycleDisplayEnd(row.cycle))}` : 'Sin ciclo configurado'}</div>
-                        {(row.items.some((item) => item.outsidePeriod) || row.cashbackItems?.some((item) => item.outsidePeriod)) && (
+                        {(row.items.some((item) => item.outsidePeriod)) && (
                           <div className="text-xs text-amber-700">Incluye movimientos fuera de periodo</div>
                         )}
                         {cardId && <button type="button" disabled={savingPeriod} onClick={() => editPeriod(row, cardId)} className="text-xs text-indigo-700 underline">
@@ -1083,7 +1068,7 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
                         <PendingAmount balance={cycleBalance(row)} overdue={row.carriedOut} />
                         {row.carriedIn && <div className="text-xs text-amber-700">Saldo anterior: {fmtBalance(row.carriedIn)}</div>}
                       </td>
-                      <td className="p-2 text-right">{row.items.length + (row.cashbackItems?.length || 0)}</td>
+                      <td className="p-2 text-right">{row.items.length}</td>
                     </tr>
                     );
                   })}
