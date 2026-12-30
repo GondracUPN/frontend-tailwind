@@ -288,7 +288,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
 
   // Modales
   const [showDeb, setShowDeb] = useState(false);
-  const [showCre, setShowCre] = useState(false);
+  const [creditDraft, setCreditDraft] = useState(null);
   const [showCreBulk, setShowCreBulk] = useState(false);
   const [showDebBulk, setShowDebBulk] = useState(false);
   const [showTar, setShowTar] = useState(false);
@@ -731,7 +731,7 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
   );
 
   const openDeb = () => setShowDeb(true);
-  const openCre = () => setShowCre(true);
+  const openCre = () => setCreditDraft({});
   const openCreBulk = () => setShowCreBulk(true);
   const openTar = () => setShowTar(true);
   const openCG = () => setShowCG(true);
@@ -925,7 +925,8 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
   const { ejecutar, ocupado } = useAccionEnCurso();
   const onDelete = async (g) => {
     if (!g?.id) return;
-    if (!window.confirm('Eliminar este gasto?')) return;
+    const warning = Number(g.cuotasMeses) > 1 ? ' Se eliminarán todas las cuotas.' : '';
+    if (!window.confirm(`¿Eliminar el movimiento de ${fmtMoney(g.moneda, Math.abs(Number(g.monto)))} del ${String(g.fecha).slice(0, 10)}?${warning}`)) return;
     try {
       await api.del(`/gastos/${g.id}`);
       hideMonthlyExpense(g);
@@ -1418,15 +1419,16 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
           }}
         />
       )}
-      {showCre && (
+      {creditDraft && (
         <ModalGastoCredito
+          initial={creditDraft}
           userId={targetUserId}
           expenseConcepts={expenseConcepts}
           rows={rows}
           defaultCard={creditCardForCreate}
-          onClose={() => setShowCre(false)}
+          onClose={() => setCreditDraft(null)}
           onSaved={(row, { keepOpen } = {}) => {
-            if (!keepOpen) setShowCre(false);
+            if (!keepOpen) setCreditDraft(null);
             if (row) upsertRow(row);
             else refreshTotals();
           }}
@@ -1629,7 +1631,9 @@ export default function GastosPanel({ userId: externalUserId, setVista }) {
           rows={rows}
           cards={orderedCards}
           onEditExpense={openEdit}
-          editing={Boolean(editingGasto)}
+          onCreateExpense={setCreditDraft}
+          onDeleteExpense={onDelete}
+          editing={Boolean(editingGasto || creditDraft)}
           onStatementSaved={onBillingCycleSaved}
           onRowUpdated={(updated) => {
             if (!updated?.id) return;

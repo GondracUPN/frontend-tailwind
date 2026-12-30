@@ -146,7 +146,29 @@ describe('ModalCiclosTarjeta', () => {
       expect(screen.getByText('Anticipado')).toBeInTheDocument();
       expect(screen.getByText('Del pago de S/ 22.00')).toBeInTheDocument();
       expect(screen.getByText('Total a pagar: S/ 50.00')).toBeInTheDocument();
-      expect(screen.getByText(/: S\/ 30.00$/)).toBeInTheDocument();
+      expect(screen.getByText('Total − adelanto: S/ 30.00')).toBeInTheDocument();
+      expect(screen.getByText(/^(Por pagar|Faltaba al vencer): S\/ 30.00$/)).toBeInTheDocument();
+    });
+
+    it('descuenta solo los anticipos de cada moneda antes de los pagos del periodo', () => {
+      const usd = { ...payment, moneda: 'USD', pagoObjetivo: 'USD' };
+      const rows = [
+        purchases[1],
+        { ...credit, id: 3, fecha: '2026-11-06', moneda: 'USD', monto: '100' },
+        { ...usd, id: 4, fecha: '2026-11-12', monto: '15.60' },
+        { ...usd, id: 5, fecha: '2026-11-24', monto: '4.40' },
+        { ...usd, id: 6, fecha: '2026-12-02', monto: '30' },
+        { ...payment, id: 7, fecha: '2026-12-03', monto: '10' },
+      ];
+      render(<ModalCiclosTarjeta rows={rows} />);
+      fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-12' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Interbank' }));
+      expect(screen.queryByText(/Total − adelanto/)).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Pagos' }));
+      expect(screen.getByText('Total a pagar: $ 100.00')).toBeInTheDocument();
+      expect(screen.getByText('Total − adelanto: $ 80.00')).toBeInTheDocument();
+      expect(screen.getByText('Total − adelanto: S/ 50.00')).toBeInTheDocument();
+      expect(screen.getByText(/^(Por pagar|Faltaba al vencer): \$ 50.00$/)).toBeInTheDocument();
     });
 
     it('incluye la deuda anterior al repartir un pago tardío sin repetir el abono en el mismo ciclo', () => {

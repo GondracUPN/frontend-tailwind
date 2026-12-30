@@ -509,7 +509,7 @@ const monthLabel = (value) => {
 
 const cycleDisplayEnd = (cycle) => cycle?.endExclusive ? addDays(cycle.end, -1) : cycle?.end;
 
-function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCycles, onNavigate, onBack, onRowUpdated, onEditExpense }) {
+function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCycles, onNavigate, onBack, onRowUpdated, onEditExpense, onCreateExpense, onDeleteExpense }) {
   const [selectedIds, setSelectedIds] = useState([]);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -524,7 +524,7 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
   // Una deuda a cuotas solo se mueve desde la cuota 1; las demás se corren con ella.
   const isMovable = (item) => item.id != null && !(item.cuotaNumero > 1);
   const movable = items.filter(isMovable);
-  const selected = selectedIds.length ? movable.filter((item) => selectedIds.includes(item.id))
+  const selected = items.length > 1 ? movable.filter((item) => selectedIds.includes(item.id))
     : items.length === 1 ? movable : [];
   const cardCycles = [...allocatedCycles.values()].filter((item) => item.card === card);
   const expenseMonths = cardCycles.filter((item) => item.items.length || item.cashbackItems.length)
@@ -543,14 +543,29 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
     const total = group.reduce((sum, item) => sum + Number(item.monto || 0), 0);
     const sumTiming = (timing) => group.reduce((sum, item) => item.timing === timing ? sum + item.monto : sum, 0);
     // Los anticipos ya se descontaron al calcular el saldo al cierre.
-    const due = (entry?.amountDue?.[currency.code] || 0) + sumTiming('early');
+    const afterAdvances = entry?.amountDue?.[currency.code] || 0;
+    const due = afterAdvances + sumTiming('early');
     const late = sumTiming('late');
     const atDue = Math.max(0, +(due - total + late).toFixed(2));
     const remaining = Math.max(0, +(due - total).toFixed(2));
-    return { ...currency, group, total, due, remaining, late, atDue };
+    return { ...currency, group, total, due, afterAdvances, remaining, late, atDue };
   });
 
   const targetMonth = (item, delta) => shiftCycleMonth(item.primerCiclo || month, delta);
+  const createExpense = () => {
+    const today = new Date();
+    const fecha = ymd(today < start ? start : today > end ? end : today);
+    onCreateExpense({ tarjeta: card, cicloOverride: month, fecha });
+  };
+  const deleteExpense = async (id) => {
+    setSaving(true);
+    setMessage('');
+    try {
+      await onDeleteExpense(id);
+    } finally {
+      setSaving(false);
+    }
+  };
   const canMove = (delta) => !saving && selected.length > 0 && selected.every((item) => (
     allocatedCycles.has(`${card}:${targetMonth(item, delta)}`)
   ));
@@ -596,13 +611,14 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
             ))}
           </div>
           <div className="grid grid-cols-2 gap-2">
-            {currencies.map(({ code, name, format, total, due, remaining, late, atDue }) => (
+            {currencies.map(({ code, name, format, total, due, afterAdvances, remaining, late, atDue }) => (
               <div key={code} className="rounded-lg border bg-gray-50 px-3 py-2">
                 <div className="text-sm text-gray-600">{showPayments ? 'Pagado' : 'Total'} en {name.toLowerCase()}</div>
                 <div className="text-lg font-semibold">{format(total)}</div>
                 {showPayments && cycle && (
                   <div className="mt-1 border-t pt-1 text-sm">
                     <div className="text-gray-600">Total a pagar: {format(due)}</div>
+                    <div className="text-gray-600">Total − adelanto: {format(afterAdvances)}</div>
                     {pastDue && late > 0 && <div className="text-gray-600">Faltaba al vencer: {format(atDue)}</div>}
                     <div className={remaining ? 'font-semibold text-red-600' : 'font-semibold text-emerald-700'}>
                       {pastDue && !late ? 'Faltaba al vencer' : 'Por pagar'}: {format(remaining)}
@@ -616,6 +632,12 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
           <div className="flex flex-wrap gap-2 text-sm">
             <button type="button" disabled={!canMove(-1)} onClick={() => move(-1)} className="rounded-lg border px-3 py-1.5 text-indigo-700 disabled:opacity-40">Mover al ciclo anterior</button>
             <button type="button" disabled={!canMove(1)} onClick={() => move(1)} className="rounded-lg border px-3 py-1.5 text-indigo-700 disabled:opacity-40">Mover al ciclo siguiente</button>
+            {onCreateExpense && cycle && (
+              <button type="button" disabled={saving} onClick={createExpense}
+                className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-700 disabled:opacity-40">
+                <span aria-hidden="true">+ </span>Nuevo gasto
+              </button>
+            )}
             {selected.some((item) => item.cicloOverride) && (
               <button type="button" disabled={saving} onClick={() => move(0)} className="rounded-lg border px-3 py-1.5 text-indigo-700 disabled:opacity-40">Restaurar según fecha</button>
             )}
@@ -679,6 +701,15 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
                           </svg>
                         </button>
                       )}
+                      {onDeleteExpense && item.id != null && (
+                        <button type="button" title="Eliminar gasto" aria-label={`Eliminar gasto ${detail} del ${String(item.fecha).slice(0, 10)}`}
+                          disabled={saving} onClick={() => deleteExpense(item.id)}
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-red-600 hover:bg-red-50 disabled:opacity-40">
+                          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                            <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
+                          </svg>
+                        </button>
+                      )}
                     </li>
                   );
                 })}
@@ -691,7 +722,7 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
   );
 }
 
-export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onRowUpdated, onStatementSaved, onEditExpense, editing }) {
+export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onRowUpdated, onStatementSaved, onEditExpense, onCreateExpense, onDeleteExpense, editing }) {
   const now = new Date();
   const [month, setMonth] = useState(`${now.getFullYear()}-${pad(now.getMonth() + 1)}`);
   const [detail, setDetail] = useState(null);
@@ -851,6 +882,8 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
           showPayments={detail.showPayments} onViewChange={(showPayments) => setDetail({ ...detail, showPayments })}
           allocatedCycles={allocatedCycles} onRowUpdated={onRowUpdated}
           onEditExpense={onEditExpense && ((id) => onEditExpense(creditRows.find((row) => row.id === id)))}
+          onCreateExpense={onCreateExpense}
+          onDeleteExpense={onDeleteExpense && ((id) => onDeleteExpense(creditRows.find((row) => row.id === id)))}
           onNavigate={(month) => setDetail({ ...detail, month })} onBack={() => setDetail(null)} />
       </div>
     );

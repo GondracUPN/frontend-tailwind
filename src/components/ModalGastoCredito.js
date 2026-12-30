@@ -157,7 +157,7 @@ export default function ModalGastoCredito({
     setDetalleMensual(detail);
     setMonto(String(Math.abs(Number(selected.monto || 0)) || ''));
     setMoneda(selected.moneda === 'USD' ? 'USD' : 'PEN');
-    if (selected.tarjeta) setTarjetaCompra(selected.tarjeta);
+    if (selected.tarjeta && !initial?.cicloOverride) setTarjetaCompra(selected.tarjeta);
     try {
       const types = JSON.parse(localStorage.getItem('mensuales_types') || '{}');
       const key = ['credito', selected.moneda, selected.tarjeta || '-', detail].join('|');
@@ -222,6 +222,7 @@ export default function ModalGastoCredito({
     if (isCompra) {
       if (!tarjetaCompra) return setError('Selecciona una tarjeta.');
       body.tarjeta = tarjetaCompra;
+      if (mode !== 'edit' && initial?.cicloOverride) body.cicloOverride = initial.cicloOverride;
       if (needDetalleGusto && !nota.trim()) return setError('Describe el gusto.');
       if (needDetalleMensual && !String(detalleMensual).trim()) return setError('Ingresa el detalle del gasto mensual.');
       if (needDetalleMensual) body.notas = String(detalleMensual).trim();
@@ -278,6 +279,7 @@ export default function ModalGastoCredito({
       <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl ring-1 ring-gray-200 p-6 relative max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <CloseX onClick={onClose} />
         <h2 className="text-lg font-semibold mb-3">{mode==='edit' ? 'Editar gasto (Crédito)' : 'Agregar gasto (Crédito)'}</h2>
+        {initial?.cicloOverride && <p className="mb-3 text-sm text-indigo-700">Ciclo de pago: {initial.cicloOverride}</p>}
 
         {error && (<div className="mb-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">{error}</div>)}
         {success && (<div className="mb-3 text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-3 py-2">{success}</div>)}
@@ -358,7 +360,7 @@ export default function ModalGastoCredito({
           {(isCompra) && (
             <label className="text-sm">
               <span className="block text-gray-600 mb-1">Tarjeta</span>
-              <select className="w-full border rounded px-3 py-2" value={tarjetaCompra} onChange={(e) => setTarjetaCompra(e.target.value)} disabled={!cards.length}>
+              <select className="w-full border rounded px-3 py-2" value={tarjetaCompra} onChange={(e) => setTarjetaCompra(e.target.value)} disabled={!cards.length || Boolean(initial?.cicloOverride)}>
                 {cards.map((c) => (<option key={cardValue(c)} value={cardValue(c)}>{cardLabel(c)}</option>))}
               </select>
             </label>
