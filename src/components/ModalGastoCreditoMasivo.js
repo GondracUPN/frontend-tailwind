@@ -293,7 +293,10 @@ const isInterbankPdf = (lines) => {
     && normalized.some((line) => /^tus consumos\b/.test(line));
 };
 
-const isIoPdf = (lines) => lines.some((line) => /\btarjeta de credito io\b/.test(normalizeText(line)));
+const IO_SUMMARY = /^tu pago del mes esta compuesto por\s*:?$/;
+const isIoPdf = (lines) => lines.some((line) => /\btarjeta de credito io\b/.test(normalizeText(line)))
+  || (lines.some((line) => IO_SUMMARY.test(normalizeText(line)))
+    && lines.some((line) => /^consumos directos \(sin cuotas\)/.test(normalizeText(line))));
 const creditCardFromPdf = (lines) => bcpCardFromPdf(lines) || (isInterbankPdf(lines) ? 'interbank' : isIoPdf(lines) ? 'io' : '');
 
 export const interbankCycleFromPdf = (lines) => {
@@ -340,14 +343,16 @@ const STATEMENT_FEE = /^(intereses|gasto mensual por seguro de desgravamen)\s+([
 
 // iO muestra los cargos sin fecha en el resumen, en columnas de soles y dólares.
 const ioSummaryFees = (lines, date) => {
-  const start = lines.findIndex((line) => /^resumen de movimientos\b/.test(normalizeText(line)));
+  const heading = lines.findIndex((line) => IO_SUMMARY.test(normalizeText(line)));
+  const start = heading >= 0 ? heading : lines.findIndex((line) => /^resumen de movimientos\b/.test(normalizeText(line)));
   if (start < 0) return [];
   const fees = [];
   for (const line of lines.slice(start + 1)) {
     const text = normalizeText(line);
-    if (/^=?\s*pago total del mes/.test(text)) break;
+    if (/^=?\s*pago (?:total|minimo) del mes|^informacion sobre/.test(text)) break;
     const match = text.match(/^\+?\s*(interes (?:compensatorio|moratorio)|seguro (?:de )?desgravamen)\s+([\d,.]+)\s+([\d,.]+)$/);
     if (!match) continue;
+    if (!date) throw new Error('No se encontró la fecha del último consumo ni el cierre del estado de iO.');
     const [, label, pen, usd] = match;
     const concept = label.startsWith('seguro') ? 'desgravamen' : 'intereses';
     const note = line.trim().replace(/^\+\s*/, '').replace(/\s+[\d,.]+\s+[\d,.]+$/, '');
@@ -365,6 +370,38 @@ const statementDate = (day, monthText, year, cycleEndMonth) => {
   return month ? `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${transactionYear}` : '';
 };
 
+const IO_MOVEMENT = /^\s*(\d{1,2})-(ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|SET|OCT|NOV|DIC)\s+(.+?)\s+(\(?-?[\d,.]+-?\)?)\s+\[(PEN|USD)\]\s*$/i;
+
+const ioCreditLines = (lines, year, endMonth, cycleEnd) => {
+  const movements = [];
+  let section = '';
+  let lastPurchase = '';
+  for (const line of lines) {
+    const text = normalizeText(line);
+    if (/^resumen de movimientos\b/.test(text) || IO_SUMMARY.test(text)) break;
+    if (/^abonos\s*:?$/.test(text)) { section = 'credits'; continue; }
+    if (/^consumos directos(?:\s*\(sin cuotas\))?\s*:?$/.test(text)) { section = 'purchases'; continue; }
+    if (/^(?:subtotal|consumos en cuotas|plan de cuotas|detalle de plan de cuotas)\b/.test(text)) section = '';
+    if (!section) continue;
+    const match = cleanMovementNote(line).match(IO_MOVEMENT);
+    if (!match) continue;
+    const [, day, month, description, raw, currency] = match;
+    // "Devolución pago de servicios" es un abono, aunque incluya la palabra pago.
+    const credit = section === 'credits';
+    if (credit && !isRefundMovement(description) && !/\bcash\s*back\b/.test(normalizeText(description))) continue;
+    const amount = Math.abs(toSignedAmount(raw));
+    const date = statementDate(day, month, year, endMonth);
+    if (!amount || !date) continue;
+    const iso = toIsoDate(date);
+    if (!credit && iso > lastPurchase) lastPurchase = iso;
+    const concept = credit ? 'cashback' : classifyExpenseConcept(description);
+    movements.push([concept, currency.toUpperCase(), amount, date, description.replace(/\|/g, '/')].join(' | '));
+  }
+  // Puede haber intereses y seguro en meses sin compras.
+  const feeDate = (lastPurchase || cycleEnd || '').split('-').reverse().join('/');
+  return [...movements, ...ioSummaryFees(lines, feeDate)].join('\n');
+};
+
 export const pdfLinesToBulkText = (lines, mode = 'credito') => {
   if (mode === 'credito' && isInterbankPdf(lines)) return interbankLinesToBulkText(lines);
   const allText = lines.join(' ');
@@ -374,10 +411,12 @@ export const pdfLinesToBulkText = (lines, mode = 'credito') => {
   const shortYear = allText.match(/\b\d{1,2}\/\d{1,2}\/(\d{2})\b/)?.[1];
   const detectedYear = cycleYear || allText.match(/\b(20\d{2})\b/)?.[1]
     || (shortYear ? `20${shortYear}` : new Date().getFullYear());
+  if (mode === 'credito' && !bcpCredit && isIoPdf(lines)) {
+    return ioCreditLines(lines, detectedYear, Number(cycleMonth), cycleEnd);
+  }
   let pdfSection = '';
   let inInstallmentPlanDetails = false;
-  let lastPurchase = '';
-  const movements = lines.flatMap((line) => {
+  return lines.flatMap((line) => {
     const normalizedLine = normalizeText(line);
     const fee = bcpCredit && cycleEnd && normalizedLine.match(STATEMENT_FEE);
     if (fee) {
@@ -424,7 +463,7 @@ export const pdfLinesToBulkText = (lines, mode = 'credito') => {
     }
 
     // iO: los créditos del comercio se encuentran en Abonos o vienen con signo inverso.
-    const io = cleanLine.match(/^\s*(\d{1,2})-(ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|SET|OCT|NOV|DIC)\s+(.+?)\s+(\(?-?[\d,.]+-?\)?)\s+\[(PEN|USD)\]\s*$/i);
+    const io = cleanLine.match(IO_MOVEMENT);
     if (io) {
       const isPayment = isPaymentMovement(io[3]);
       const signedAmount = toSignedAmount(io[4]);
@@ -436,10 +475,6 @@ export const pdfLinesToBulkText = (lines, mode = 'credito') => {
       const amount = Math.abs(signedAmount);
       if (!date || !amount) return [];
       const description = io[3].trim();
-      if (mode === 'credito' && !isRefund && !isPayment) {
-        const iso = toIsoDate(date);
-        if (iso > lastPurchase) lastPurchase = iso;
-      }
       const concept = mode === 'debito' ? 'pago_tarjeta' : mode === 'debito_abonos' ? abonoConcept(description) : mode === 'debito_gastos' ? debitExpenseConcept(description) : isRefund ? 'cashback' : classifyExpenseConcept(description);
       return [`${concept} | ${io[5].toUpperCase()} | ${amount} | ${date} | ${description.replace(/\|/g, '/')}`];
     }
@@ -482,11 +517,7 @@ export const pdfLinesToBulkText = (lines, mode = 'credito') => {
     const currency = visualCurrency || (/US\$|USD|\$/i.test(amountToken || '') && !/S\//i.test(amountToken || '') ? 'USD' : 'PEN');
     const concept = mode === 'debito' ? 'pago_tarjeta' : mode === 'debito_abonos' ? abonoConcept(description) : mode === 'debito_gastos' ? debitExpenseConcept(description) : isRefund ? 'cashback' : classifyExpenseConcept(description);
     return [`${concept} | ${currency} | ${Math.abs(signedAmount)} | ${date} | ${description.replace(/\|/g, '/')}`];
-  });
-  if (mode === 'credito' && lastPurchase && isIoPdf(lines)) {
-    movements.push(...ioSummaryFees(lines, lastPurchase.split('-').reverse().join('/')));
-  }
-  return movements.join('\n');
+  }).join('\n');
 };
 
 export const pdfTextItemsToLines = (textItems) => {

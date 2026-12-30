@@ -208,6 +208,62 @@ test('separa intereses y seguro de iO por moneda con la fecha del último consum
   expect(pdfLinesToBulkText(lines, 'debito')).not.toMatch(/intereses|desgravamen/i);
 });
 
+test('iO conserva devoluciones repetidas y cashback, omite pagos y separa consumos sin cuotas', () => {
+  const lines = [
+    'Ciclo de facturación: 26/06/2026 al 25/07/2026',
+    'Abonos',
+    ...Array(5).fill('08-JUL DEVOLUCIÓN PAGO DE SERVICIOS 68.99 [PEN]'),
+    '12-JUL PAGO DE TARJETA iO - BANCA MÓVIL 1,870.27 [PEN]',
+    '13-JUL CUDE.BCP.PAGO TC iO 53.92 [PEN]',
+    '16-JUL ABONO CON CASHBACK 22.42 [PEN]',
+    '17-JUL DEVOLUCIÓN DE COMPRA -EBAY US 492.00 [USD]',
+    'SUBTOTAL 0.00 0.00',
+    'Consumos directos (Sin cuotas)',
+    '08-JUL CLARO 68.99 [PEN]',
+    'FECHA DESCRIPCIÓN SOLES DÓLARES',
+    '21-JUL EBAY US 492.00 [USD]',
+    'Consumos en cuotas',
+    '24-JUL TIENDA 10.00 [PEN]',
+    'Resumen de movimientos',
+    'Tu pago del mes esta compuesto por:',
+    '+ SEGURO DE DESGRAVAMEN 6.82 0.00',
+  ];
+  const { rows, errors } = parseBulkRows(pdfLinesToBulkText(lines));
+  expect(errors).toEqual([]);
+  const bodies = rows.map(({ body }) => body);
+  expect(bodies).toHaveLength(10);
+  expect(bodies.slice(0, 5)).toMatchObject(Array(5).fill({ concepto: 'cashback', monto: 68.99 }));
+  expect(bodies.slice(5)).toMatchObject([
+    { concepto: 'cashback', monto: 22.42, moneda: 'PEN' },
+    { concepto: 'cashback', monto: 492, moneda: 'USD' },
+    { notas: 'CLARO', monto: 68.99 },
+    { concepto: 'inversion', monto: 492 },
+    { concepto: 'desgravamen', monto: 6.82, fecha: '2026-07-21' },
+  ]);
+});
+
+test('iO sin consumos fecha los cargos al cierre y solo lee el desglose del pago mensual', () => {
+  const lines = [
+    'Tarjeta de Crédito iO', 'Ciclo de facturación:', '26/10/2026 al 25/11/2026',
+    'Abonos', '19-NOV ABONO CON CASHBACK 10.50 [PEN]',
+    'Consumos directos (Sin cuotas)', 'SUBTOTAL 0.00 0.00',
+    'Resumen de movimientos', 'INTERÉS COMPENSATORIO 99.00 99.00',
+    'Tu pago del mes está compuesto por:',
+    '+ INTERÉS COMPENSATORIO 226.90 3.39', '+ INTERÉS MORATORIO 0.06 0.00',
+    '+ SEGURO DE DESGRAVAMEN 10.84 0.00', '= PAGO TOTAL DEL MES 3,858.40 41.23',
+    'INTERÉS MORATORIO 99.00 99.00',
+  ];
+  const { rows, errors } = parseBulkRows(pdfLinesToBulkText(lines));
+  expect(errors).toEqual([]);
+  expect(rows.map(({ body }) => body)).toMatchObject([
+    { concepto: 'cashback', monto: 10.5, fecha: '2026-11-19' },
+    { concepto: 'intereses', moneda: 'PEN', monto: 226.90, fecha: '2026-11-25' },
+    { concepto: 'intereses', moneda: 'USD', monto: 3.39, fecha: '2026-11-25' },
+    { concepto: 'intereses', moneda: 'PEN', monto: 0.06, fecha: '2026-11-25' },
+    { concepto: 'desgravamen', moneda: 'PEN', monto: 10.84, fecha: '2026-11-25' },
+  ]);
+});
+
 test('el ciclo de enero conserva las compras de diciembre en el año anterior', () => {
   const text = pdfLinesToBulkText([
     'Ciclo de Facturación 23/12/26 al 22/01/27',
