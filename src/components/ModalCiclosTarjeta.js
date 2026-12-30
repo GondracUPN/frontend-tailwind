@@ -192,6 +192,21 @@ const getCycle = (card, year, month) => {
 const isDateInCycle = (date, cycle) =>
   inRange(date, cycle.start, cycle.end, Boolean(cycle.endExclusive));
 
+const resolvePurchaseCycle = (cycles, date, override) => {
+  if (override) {
+    const index = cycles.findIndex((entry) => entry.ym === override);
+    if (index >= 0) return { index };
+  }
+  if (!date) return { index: -1 };
+  const manual = cycles.findIndex((entry) => entry.manualPeriod && isDateInCycle(date, entry.cycle));
+  if (manual >= 0) return { index: manual };
+  const matching = cycles.findIndex((entry) => isDateInCycle(date, entry.cycle));
+  if (matching >= 0) return { index: matching };
+  // Un cierre y el inicio siguiente pueden dejar días sin cubrir. No cambiar las fechas guardadas.
+  const next = cycles.findIndex((entry) => entry.cycle.start > date);
+  return next > 0 ? { index: next, outsidePeriod: true } : { index: -1 };
+};
+
 const installmentAmounts = (amount, count) => {
   const installments = Math.max(1, Math.floor(Number(count) || 1));
   const totalCents = Math.round(Math.abs(Number(amount || 0)) * 100);
@@ -323,15 +338,7 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
       .filter((g) => !isAutomaticIoCashback(g))
       .forEach((g) => {
         const purchaseDate = parseYmd(g.fecha);
-        // Si el usuario decidio a que facturacion entra la compra, manda sobre la fecha.
-        const overrideIndex = g.cicloOverride
-          ? cycles.findIndex((cycle) => cycle.ym === g.cicloOverride)
-          : -1;
-        const manualPeriodIndex = cycles.findIndex((entry) =>
-          entry.manualPeriod && isDateInCycle(purchaseDate, entry.cycle));
-        const baseCycleIndex = overrideIndex >= 0 ? overrideIndex : manualPeriodIndex >= 0
-          ? manualPeriodIndex
-          : cycles.findIndex((entry) => isDateInCycle(purchaseDate, entry.cycle));
+        const { index: baseCycleIndex, outsidePeriod } = resolvePurchaseCycle(cycles, purchaseDate, g.cicloOverride);
         if (baseCycleIndex < 0) return;
         const installmentCount = Math.max(1, Math.floor(Number(g.cuotasMeses) || 1));
         const amounts = installmentAmounts(g.monto, installmentCount);
@@ -350,7 +357,8 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
                 cuotasMeses: installmentCount,
               }
             : isRefund ? { ...g, monto: amount } : g;
-          target.items.push(allocatedItem);
+          target.items.push(outsidePeriod && installmentIndex === 0
+            ? { ...allocatedItem, outsidePeriod: true } : allocatedItem);
           const currency = g.moneda === 'USD' ? 'usd' : 'pen';
           target.totals[currency] += amount;
           if (isRefund) target.refunds[currency] += Math.abs(amount);
@@ -446,13 +454,13 @@ export const buildAllocatedCycles = ({ rows, creditRows, cardKeys, selectedYear,
         remaining = +(remaining - applied).toFixed(2);
       }
       if (payment.refund && remaining > 0) {
-        const cycle = cycles.find((entry) => entry.manualPeriod && isDateInCycle(payment.date, entry.cycle))
-          || cycles.find((entry) => isDateInCycle(payment.date, entry.cycle));
+        const { index, outsidePeriod } = resolvePurchaseCycle(cycles, parseYmd(payment.row.fecha));
+        const cycle = cycles[index];
         if (cycle) {
           cycle.refunds[currency] += remaining;
           const applied = cycle.cashbackItems.find((item) => item.id === payment.row.id);
           if (applied) applied.monto -= remaining;
-          else cycle.cashbackItems.push({ ...payment.row, monto: -remaining });
+          else cycle.cashbackItems.push({ ...payment.row, monto: -remaining, outsidePeriod });
         }
       }
     });
@@ -654,6 +662,7 @@ function CardCycleDetail({ card, month, showPayments, onViewChange, allocatedCyc
                         <span className="min-w-0 break-words">
                           <span className="block font-medium">{detail}</span>
                           <span className="text-xs text-gray-600">{String(item.fecha || '').slice(0, 10)}</span>
+                          {item.outsidePeriod && <span className="ml-2 text-xs font-semibold text-amber-700">Fuera de periodo</span>}
                           {isRefund && <span className="ml-2 text-xs font-semibold text-emerald-800">Reembolso</span>}
                         </span>
                       </label>
@@ -938,6 +947,9 @@ export default function ModalCiclosTarjeta({ rows = [], cards = [], onClose, onR
                       </td>
                       <td className="p-2">
                         <div>{row.cycle ? `${ymd(row.cycle.start)} al ${ymd(cycleDisplayEnd(row.cycle))}` : 'Sin ciclo configurado'}</div>
+                        {(row.items.some((item) => item.outsidePeriod) || row.cashbackItems?.some((item) => item.outsidePeriod)) && (
+                          <div className="text-xs text-amber-700">Incluye movimientos fuera de periodo</div>
+                        )}
                         {cardId && <button type="button" disabled={savingPeriod} onClick={() => editPeriod(row, cardId)} className="text-xs text-indigo-700 underline">
                           Editar fechas
                         </button>}

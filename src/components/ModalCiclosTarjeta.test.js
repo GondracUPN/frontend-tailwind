@@ -395,6 +395,30 @@ describe('ModalCiclosTarjeta', () => {
     expect(cycles.get('bcp_visa:2026-05').totals.pen).toBe(50);
   });
 
+  it('muestra en julio las compras entre el cierre de Amex y el inicio editado sin duplicar ni cambiar asignaciones', () => {
+    const card = 'bcp_amex';
+    const billingCycles = { '2026-07': { from: '2026-05-25', to: '2026-06-22', due: '2026-07-20' } };
+    const purchase = { tarjeta: card, metodoPago: 'credito', concepto: 'gusto', fecha: '2026-05-23', moneda: 'PEN' };
+    const rows = [
+      { ...purchase, id: 1, monto: '184.11' },
+      { ...purchase, id: 2, fecha: '2026-05-24', moneda: 'USD', monto: '508.37' },
+      { ...purchase, id: 3, cicloOverride: '2026-06', monto: '25.00' },
+      { ...purchase, id: 4, fecha: '2026-05-25', monto: '10.14' },
+    ];
+    const cycles = buildAllocatedCycles({ rows, creditRows: rows, cardKeys: [card], selectedYear: 2026,
+      selectedMonth: 7, billingByCard: { [card]: billingCycles } });
+    expect(cycles.get('bcp_amex:2026-06').totals.pen).toBe(25);
+    expect(cycles.get('bcp_amex:2026-07').totals).toMatchObject({ pen: 194.25, usd: 508.37 });
+    expect([...cycles.values()].flatMap((cycle) => cycle.items)).toHaveLength(4);
+    render(<ModalCiclosTarjeta rows={rows} cards={[{ tipo: card, billingCycles }]} />);
+    fireEvent.change(screen.getByLabelText('Mes de pago'), { target: { value: '2026-07' } });
+    expect(screen.getByText('Incluye movimientos fuera de periodo')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'BCP Amex' }));
+    expect(screen.getAllByText('Fuera de periodo')).toHaveLength(2);
+    expect(within(screen.getByText('S/ 184.11').closest('li')).getByText('Fuera de periodo')).toBeInTheDocument();
+    expect(screen.getByText('2026-05-25 al 2026-06-22')).toBeInTheDocument();
+  });
+
   it('envia una compra BCP hecha el dia de cierre a la facturacion siguiente', () => {
     const rows = [{
       id: 10,
